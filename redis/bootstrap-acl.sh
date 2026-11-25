@@ -20,8 +20,9 @@
 # Each node then persists its ACL: `ACL SAVE` when it runs with an aclfile, `CONFIG REWRITE` otherwise.
 # Finally ACL DRYRUN proves the user may touch `qpanel:*` and may not touch anything else.
 #
-# The services connect with REDIS_CLUSTER_NODES (the same host:port list), REDIS_USERNAME=qpanel and
-# REDIS_PASSWORD (the plaintext chosen here), all in .env.shared.
+# The services connect through @axiumine/koa-utils, with keys set in .env.shared (env.shared.example):
+# REDIS_IS_CLUSTER=1, any three of these nodes as REDIS_DB1..3_HOST / _PORT, REDIS_USERNAME=qpanel,
+# REDIS_PASSWORD (the plaintext chosen here) and REDIS_KEY=qpanel: (inside the ACL's qpanel:* pattern).
 
 set -euo pipefail
 

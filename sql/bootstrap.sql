@@ -126,9 +126,12 @@ SHOW hba_file;
 --
 --    then reload:   SELECT pg_reload_conf();
 --
--- 6. Connection strings for .env.shared — percent-encode any special character in the passwords:
+-- 6. Connection strings — percent-encode any special character in the passwords.
 --
+--    qpanel_app, in the workspace root's .env.shared (template env.shared.example):
 --      DATABASE_URL=postgresql://qpanel_app:<pw>@postgres.gio.lan:5432/qpanel?sslmode=disable
---      DATABASE_MIGRATOR_URL=postgresql://qpanel_migrator:<pw>@postgres.gio.lan:5432/qpanel?sslmode=disable
 --      DATABASE_URL_TEST=postgresql://qpanel_app:<pw>@postgres.gio.lan:5432/qpanel_test?sslmode=disable
+--
+--    qpanel_migrator, ONLY in BEs/qpanel-db-setup/.env (template env.example), never in .env.shared:
+--      DATABASE_MIGRATOR_URL=postgresql://qpanel_migrator:<pw>@postgres.gio.lan:5432/qpanel?sslmode=disable
 --      DATABASE_MIGRATOR_URL_TEST=postgresql://qpanel_migrator:<pw>@postgres.gio.lan:5432/qpanel_test?sslmode=disable
