@@ -69,7 +69,7 @@ rules=(
 	-@admin -@dangerous
 	-scan -randomkey -pubsub -function -fcall -fcall_ro
 	'-script|flush' '-script|kill' '-script|debug'
-	'+cluster|slots' '+cluster|shards' '+cluster|nodes' '+cluster|info' '+cluster|myid'
+	'+cluster|slots' '+cluster|shards' '+cluster|info'
 )
 
 failed=0
