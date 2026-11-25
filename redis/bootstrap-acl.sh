@@ -2,8 +2,9 @@
 # qPanel — Redis Cluster ACL bootstrap.
 #
 # Creates (or resets) the ACL user `qpanel` on every node of the cluster: keys and Pub/Sub channels
-# limited to `qpanel:*`, every command except the @admin and @dangerous categories, plus the read-only
-# CLUSTER subcommands a cluster client needs to discover the topology.
+# limited to `qpanel:*`, data commands only (no @admin, no @dangerous, nothing that lists or flushes
+# what other projects own), plus the read-only CLUSTER subcommands a cluster client needs to discover
+# the topology. Manual steps and the meaning of each rule: docs/redis.md.
 #
 # ⚠️ Redis keeps ACL users per node — they are NOT propagated across a cluster. List every master AND
 # every replica, and run this again whenever a node is added.
@@ -58,13 +59,17 @@ unset pw1 pw2
 export REDISCLI_AUTH=$admin_pw
 unset admin_pw
 
+# Same rules as docs/redis.md, which explains each one.
 rules=(
 	reset on "#$hash"
 	'~qpanel:*'
 	resetchannels '&qpanel:*'
-	+@all -@admin -@dangerous
+	+@connection +@transaction +@keyspace +@string +@hash +@list +@set +@sortedset
+	+@stream +@bitmap +@hyperloglog +@geo +@pubsub +@scripting
+	-@admin -@dangerous
+	-scan -randomkey -pubsub -function -fcall -fcall_ro
+	'-script|flush' '-script|kill' '-script|debug'
 	'+cluster|slots' '+cluster|shards' '+cluster|nodes' '+cluster|info' '+cluster|myid'
-	+info
 )
 
 failed=0
