@@ -1,6 +1,6 @@
 -- qPanel — PostgreSQL bootstrap. Run once, as a superuser, from any machine that reaches the server:
 --
---   psql "host=postgres.gio.lan port=5432 dbname=postgres user=postgres sslmode=require" \
+--   psql "host=postgres.gio.lan port=5432 dbname=postgres user=postgres sslmode=disable" \
 --        -f BEs/qpanel-db-setup/sql/bootstrap.sql
 --
 -- Creates two roles, two databases and a `qpanel` schema in each, with the privileges the app needs:
@@ -20,6 +20,9 @@
 -- hashes it with SCRAM on this machine and sends only the hash — the plaintext never reaches this file,
 -- the shell history or the server log. Non-interactive use (CI) may pass -v migrator_password=… and
 -- -v app_password=… instead; those are sent as plaintext SQL, so keep that to throwaway databases.
+--
+-- No TLS: the connection to postgres.gio.lan is plain TCP (owner decision); SCRAM keeps passwords off
+-- the wire, and stored secrets travel only as application-encrypted ciphertext.
 --
 -- After this script, allow the two roles in pg_hba.conf (see the end of the file).
 
@@ -119,13 +122,13 @@ SHOW hba_file;
 --    match first, adjusting the network to where the app, the migrations and the tests connect from
 --    (this workstation is 192.168.100.10):
 --
---      hostssl  qpanel,qpanel_test  qpanel_migrator,qpanel_app  192.168.100.0/24  scram-sha-256
+--      host     qpanel,qpanel_test  qpanel_migrator,qpanel_app  192.168.100.0/24  scram-sha-256
 --
 --    then reload:   SELECT pg_reload_conf();
 --
 -- 6. Connection strings for .env.shared — percent-encode any special character in the passwords:
 --
---      DATABASE_URL=postgresql://qpanel_app:<pw>@postgres.gio.lan:5432/qpanel?sslmode=require
---      DATABASE_MIGRATOR_URL=postgresql://qpanel_migrator:<pw>@postgres.gio.lan:5432/qpanel?sslmode=require
---      DATABASE_URL_TEST=postgresql://qpanel_app:<pw>@postgres.gio.lan:5432/qpanel_test?sslmode=require
---      DATABASE_MIGRATOR_URL_TEST=postgresql://qpanel_migrator:<pw>@postgres.gio.lan:5432/qpanel_test?sslmode=require
+--      DATABASE_URL=postgresql://qpanel_app:<pw>@postgres.gio.lan:5432/qpanel?sslmode=disable
+--      DATABASE_MIGRATOR_URL=postgresql://qpanel_migrator:<pw>@postgres.gio.lan:5432/qpanel?sslmode=disable
+--      DATABASE_URL_TEST=postgresql://qpanel_app:<pw>@postgres.gio.lan:5432/qpanel_test?sslmode=disable
+--      DATABASE_MIGRATOR_URL_TEST=postgresql://qpanel_migrator:<pw>@postgres.gio.lan:5432/qpanel_test?sslmode=disable
