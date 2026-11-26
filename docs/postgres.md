@@ -2,13 +2,14 @@
 
 Creates what qPanel needs on `postgres.gio.lan`: two login roles, two databases, a `qpanel` schema in
 each, and the privileges between them. `sql/bootstrap.sql` in this repo does it all; this file says how
-to run it, what to add to `pg_hba.conf`, and how to check the result.
+to run it, what to add to `pg_hba.conf`, and how to check the result. Staging has its own roles and
+database: [Staging](#staging).
 
 **Requirements:** a superuser on the server (`postgres`), `psql` on the machine you run it from, and the
 `citext` extension on the server (it ships with the Debian `postgresql` package).
 
-`bootstrap.sql` and every SQL and `psql` command below were run on a local PostgreSQL 16 with `psql` 19.
-The `scp` / `ssh` lines in step 2 were not: they depend on your server.
+`bootstrap.sql`, `bootstrap-staging.sql` and every SQL and `psql` command below were run on a local PostgreSQL 16 with `psql` 19.
+The `scp` / `ssh` lines were not: they depend on your server.
 
 ## Contents
 
@@ -19,6 +20,7 @@ The `scp` / `ssh` lines in step 2 were not: they depend on your server.
 - [3. Allow the roles in pg_hba.conf](#3-allow-the-roles-in-pg_hbaconf)
 - [4. Verify](#4-verify)
 - [5. Configure qPanel](#5-configure-qpanel)
+- [Staging](#staging)
 - [What each role can do](#what-each-role-can-do)
 - [Operations](#operations)
 
@@ -33,8 +35,9 @@ The `scp` / `ssh` lines in step 2 were not: they depend on your server.
 |---|---|
 | `qpanel` | the application |
 | `qpanel_test` | local integration tests (CI uses its own Docker database) |
+| `qpanel_staging` | staging, with its own two roles: [Staging](#staging) |
 
-Both databases hold a `qpanel` schema, which is each role's `search_path`; the `public` schema is closed.
+Every database holds a `qpanel` schema, which is each role's `search_path`; the `public` schema is closed.
 
 `qpanel_app` owns nothing on purpose: a migration can then make `audit_event` append-only by revoking
 `UPDATE` and `DELETE` from it, and a bug in a service cannot change the schema. Never let a service
@@ -190,6 +193,75 @@ DATABASE_MIGRATOR_URL_TEST=postgresql://qpanel_migrator:<migrator password>@post
 The hex passwords from step 1 go in as they are. A password with other characters must be
 percent-encoded in the URL.
 
+## Staging
+
+Staging is where a release is checked before it goes to production. It gets its own database and its
+own two roles, created by `sql/bootstrap-staging.sql`, so a staging deployment's passwords cannot reach
+production rows, and the reverse. The schema inside is still called `qpanel`, so the same migrations run
+on both.
+
+| | Production | Staging |
+|---|---|---|
+| Database | `qpanel` | `qpanel_staging` |
+| Migrator role | `qpanel_migrator` | `qpanel_staging_migrator` |
+| App role | `qpanel_app` | `qpanel_staging_app` |
+| Script | `sql/bootstrap.sql` | `sql/bootstrap-staging.sql` |
+
+The steps are the production ones with the staging names.
+
+1. Two new passwords, never the production ones:
+   ```bash
+   openssl rand -hex 32     # qpanel_staging_migrator
+   openssl rand -hex 32     # qpanel_staging_app
+   ```
+2. Run the staging script, on the server:
+   ```bash
+   scp BEs/qpanel-db-setup/sql/bootstrap-staging.sql root@postgres.gio.lan:/tmp/qpanel-bootstrap-staging.sql
+   ssh -t root@postgres.gio.lan "su - postgres -c 'psql -f /tmp/qpanel-bootstrap-staging.sql' && rm /tmp/qpanel-bootstrap-staging.sql"
+   ```
+   or from your machine:
+   ```bash
+   psql "host=postgres.gio.lan port=5432 dbname=postgres user=postgres sslmode=disable" \
+     -f BEs/qpanel-db-setup/sql/bootstrap-staging.sql
+   ```
+   It asks for the two passwords, then reports both staging roles with `has_password` = `t` and
+   `qpanel_staging` owned by `qpanel_staging_migrator`. A mistyped confirmation works as in production:
+   run it again.
+3. Add this line to `pg_hba.conf`, above any broader rule:
+   ```
+   host  qpanel_staging  qpanel_staging_migrator,qpanel_staging_app  192.168.100.0/24  scram-sha-256
+   ```
+   Check it with the query of step 3, using `'qpanel_staging_app' = ANY (user_name)`, then reload.
+4. Verify, from your machine:
+   ```bash
+   PG='host=postgres.gio.lan port=5432 sslmode=disable'
+   read -rsp 'Password of qpanel_staging_app: ' APP_PW && echo
+   read -rsp 'Password of qpanel_staging_migrator: ' MIG_PW && echo
+   app() { PGPASSWORD=$APP_PW psql "$PG dbname=${DB:-qpanel_staging} user=qpanel_staging_app" -X -c "$1"; }
+   mig() { PGPASSWORD=$MIG_PW psql "$PG dbname=${DB:-qpanel_staging} user=qpanel_staging_migrator" -X -c "$1"; }
+
+   app 'SELECT current_user, current_schema()'    # qpanel_staging_app | qpanel
+   app "SELECT 'A'::citext = 'a' AS citext_ok"    # t
+   app 'CREATE TABLE check_ddl (id int)'          # ERROR:  permission denied for schema qpanel
+   app 'CREATE TABLE public.check_ddl (id int)'   # ERROR:  permission denied for schema public
+   mig 'CREATE TABLE check_grants (id int)'       # CREATE TABLE
+   app 'INSERT INTO check_grants VALUES (1)'      # INSERT 0 1
+   app 'DROP TABLE check_grants'                  # ERROR:  must be owner of table check_grants
+   mig 'DROP TABLE check_grants'                  # DROP TABLE
+
+   DB=qpanel app 'SELECT 1'                       # FATAL: refused, staging cannot reach production
+   unset APP_PW MIG_PW
+   ```
+   The last line fails either in `pg_hba.conf` (`pg_hba.conf rejects connection` or `no pg_hba.conf
+   entry`) or, if a broader rule lets it through, with `permission denied for database "qpanel"`.
+5. In the **staging deployment's** env files, the same keys as production with the staging values:
+   ```
+   DATABASE_URL=postgresql://qpanel_staging_app:<staging app password>@postgres.gio.lan:5432/qpanel_staging?sslmode=disable
+   DATABASE_MIGRATOR_URL=postgresql://qpanel_staging_migrator:<staging migrator password>@postgres.gio.lan:5432/qpanel_staging?sslmode=disable
+   ```
+   `DATABASE_MIGRATOR_URL` goes only in `qpanel-db-setup`'s `.env` there, as in production. Staging sets
+   no `_TEST` keys: integration tests run locally and in CI.
+
 ## What each role can do
 
 | | `qpanel_migrator` | `qpanel_app` |
@@ -206,6 +278,9 @@ percent-encoded in the URL.
 
 `REVOKE ALL ON DATABASE … FROM PUBLIC` also keeps every other role on the server, superusers aside, out of
 both databases.
+
+The staging roles have exactly the same rights as their production counterparts, on `qpanel_staging`
+only.
 
 ## Operations
 
@@ -230,4 +305,12 @@ DROP DATABASE IF EXISTS qpanel_test WITH (FORCE);
 DROP ROLE IF EXISTS qpanel_app, qpanel_migrator;
 ```
 
-`WITH (FORCE)` (PostgreSQL 13 or later) closes open connections first. Then remove the qPanel line from `pg_hba.conf` and reload.
+Staging only:
+
+```sql
+DROP DATABASE IF EXISTS qpanel_staging WITH (FORCE);
+DROP ROLE IF EXISTS qpanel_staging_app, qpanel_staging_migrator;
+```
+
+`WITH (FORCE)` (PostgreSQL 13 or later) closes open connections first. Then remove the matching line from
+`pg_hba.conf` and reload.

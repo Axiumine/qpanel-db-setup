@@ -15,6 +15,7 @@ release on the machine you work from.
 - [3. Persist the user](#3-persist-the-user)
 - [4. Verify](#4-verify)
 - [5. Configure qPanel](#5-configure-qpanel)
+- [Staging user](#staging-user)
 
 ## Before you start
 
@@ -144,3 +145,35 @@ In the workspace root's `.env.shared` (template `env.shared.example`). The names
 | `REDIS_PASSWORD` | the password from step 1 |
 | `REDIS_KEY` | `qpanel:` (trailing colon required: it is prepended to every key as is) |
 
+## Staging user
+
+Steps 1 to 4 again for the staging user, `qpanel_staging`, with a new password. If you cleared the shell
+after step 4, redo [Before you start](#before-you-start) first.
+
+```bash
+STAGING_PW=$(redis-cli -h "${SEED%:*}" -p "${SEED##*:}" --user "$ADMIN" ACL GENPASS)
+STAGING_HASH=$(printf '%s' "$STAGING_PW" | sha256sum | cut -d' ' -f1)
+echo "$STAGING_PW"          # copy it: this is REDIS_PASSWORD on staging
+
+all_nodes ACL SETUSER qpanel_staging reset on "#$STAGING_HASH" \
+  '~qpanel_staging:*' resetchannels '&qpanel_staging:*' \
+  +@connection +@transaction +@keyspace +@string +@hash +@list +@set +@sortedset \
+  +@stream +@bitmap +@hyperloglog +@geo +@pubsub +@scripting \
+  -@admin -@dangerous \
+  -scan -randomkey -pubsub -function -fcall -fcall_ro \
+  '-script|flush' '-script|kill' '-script|debug' \
+  '+cluster|slots' '+cluster|shards' '+cluster|info'
+```
+
+Every node must answer `OK`. Persist as in [step 3](#3-persist-the-user), then check that the two users
+cannot reach each other's keys:
+
+```bash
+all_nodes ACL DRYRUN qpanel_staging SET qpanel_staging:check 1   # OK
+all_nodes ACL DRYRUN qpanel_staging GET qpanel:key               # User qpanel_staging has no permissions to access the 'qpanel:key' key
+all_nodes ACL DRYRUN qpanel GET qpanel_staging:key               # User qpanel has no permissions to access the 'qpanel_staging:key' key
+unset REDISCLI_AUTH STAGING_PW STAGING_HASH
+```
+
+The staging deployment's `.env.shared` takes the keys of step 5 with `REDIS_USERNAME=qpanel_staging`,
+this password, and `REDIS_KEY=qpanel_staging:`.

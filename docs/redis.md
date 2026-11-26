@@ -1,7 +1,8 @@
 # Redis: qPanel ACL user
 
 Gives qPanel its own space on the LAN Redis Cluster: one ACL user, `qpanel`, that can read and write only
-keys and Pub/Sub channels starting with `qpanel:`, and only with data commands.
+keys and Pub/Sub channels starting with `qpanel:`, and only with data commands. Staging gets its own
+user, `qpanel_staging`: [Staging](#staging).
 
 **Requirements:** Redis **8.10.3 or later** on every node, in cluster mode, and `redis-cli` from the same
 release on the machine you work from.
@@ -14,6 +15,7 @@ Every command in this file and in the two setup guides was run, as written, on a
 - [Overview](#overview)
 - [The gio.lan cluster](#the-giolan-cluster)
 - [Setup](#setup)
+- [Staging](#staging)
 - [ACL rules reference](#acl-rules-reference)
 - [Hash tags](#hash-tags)
 - [Operations](#operations)
@@ -68,7 +70,25 @@ All three ways create the same user with the same rules.
 |---|---|---|
 | The ACL script on db1 | as root on db1, gio.lan cluster only | [redis-setup-script.md](redis-setup-script.md) |
 | By hand | any machine that reaches the nodes, any cluster | [redis-setup-manual.md](redis-setup-manual.md) |
-| `redis/bootstrap-acl.sh` | this repo, any machine that reaches the nodes | [Script](#script) |
+| `redis/bootstrap-acl.sh` | this repo, any machine that reaches the nodes; production user only | [Script](#script) |
+
+## Staging
+
+Staging is where a release is checked before it goes to production. It shares the cluster but gets its
+own user, so a staging deployment's password cannot read or change production keys, and the reverse:
+
+| | Production | Staging |
+|---|---|---|
+| User | `qpanel` | `qpanel_staging` |
+| Keys and Pub/Sub channels | `qpanel:*` | `qpanel_staging:*` |
+| `REDIS_KEY` | `qpanel:` | `qpanel_staging:` |
+
+The two patterns never overlap: `qpanel:*` needs a colon right after `qpanel`, so it does not match
+`qpanel_staging:…`. ⚠️ Never use `qpanel:staging:` as the staging prefix: it falls inside `qpanel:*`, so
+production could read and overwrite staging keys.
+
+Every other rule is the same as production. Steps: [with the script on db1](redis-setup-script.md#staging-user)
+or [by hand](redis-setup-manual.md#staging-user).
 
 ## ACL rules reference
 
@@ -105,6 +125,8 @@ together carry a hash tag, the part in braces, which alone decides the slot:
 qpanel:{family:<id>}:refresh
 qpanel:{family:<id>}:access
 ```
+
+On staging the same keys start with `qpanel_staging:`, e.g. `qpanel_staging:{family:<id>}:refresh`.
 
 They still start with `qpanel:`, so the ACL applies unchanged.
 
