@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # qPanel — Redis Cluster ACL bootstrap.
 #
-# Creates (or resets) the ACL user `qpanel` on every node of the cluster: keys and Pub/Sub channels
-# limited to `qpanel:*`, data commands only (no @admin, no @dangerous, nothing that lists or flushes
+# Creates (or resets) one environment's ACL user, `qpanel_<env>`, on every node of the cluster: keys and
+# Pub/Sub channels limited to `qpanel_<env>:*`, data commands only (no @admin, no @dangerous, nothing that lists or flushes
 # what other projects own), plus the read-only CLUSTER subcommands a cluster client needs to discover
 # the topology. Manual steps: docs/redis-setup-manual.md. The meaning of each rule: docs/redis.md.
 #
@@ -11,19 +11,22 @@
 #
 # Usage (from any machine that reaches the nodes, redis-cli 7+):
 #
-#   BEs/qpanel-db-setup/redis/bootstrap-acl.sh [--tls] <admin-user> <host:port> [<host:port> ...]
+#   BEs/qpanel-db-setup/redis/bootstrap-acl.sh [--tls] <env> <admin-user> <host:port> [<host:port> ...]
 #
-# It asks, at hidden prompts, for the admin user's password and for the new `qpanel` password (twice).
-# The `qpanel` password reaches Redis only as its SHA-256 hash (`#<hex>` rule), so the plaintext never
+# <env> is dev (this PC: the app and the integration tests, which use the prefix qpanel_dev:test:),
+# staging or prod. Each has its own user and password; none can reach another's keys.
+#
+# It asks, at hidden prompts, for the admin user's password and for the new user's password (twice).
+# That password reaches Redis only as its SHA-256 hash (`#<hex>` rule), so the plaintext never
 # appears in a command line, the shell history, the Redis log or `ACL LIST`. The admin password is
 # handed to redis-cli through REDISCLI_AUTH, never on the command line.
 #
 # Each node then persists its ACL: `ACL SAVE` when it runs with an aclfile, `CONFIG REWRITE` otherwise.
-# Finally ACL DRYRUN proves the user may touch `qpanel:*` and may not touch anything else.
+# Finally ACL DRYRUN proves the user may touch `qpanel_<env>:*` and may not touch anything else.
 #
 # The services connect through @axiumine/koa-utils, with keys set in .env.shared (env.shared.example):
-# REDIS_IS_CLUSTER=1, any three of these nodes as REDIS_DB1..3_HOST / _PORT, REDIS_USERNAME=qpanel,
-# REDIS_PASSWORD (the plaintext chosen here) and REDIS_KEY=qpanel: (inside the ACL's qpanel:* pattern).
+# REDIS_IS_CLUSTER=1, any three of these nodes as REDIS_DB1..3_HOST / _PORT, REDIS_USERNAME=qpanel_<env>,
+# REDIS_PASSWORD (the plaintext chosen here) and REDIS_KEY=qpanel_<env>: (inside the ACL's pattern).
 
 set -euo pipefail
 
@@ -32,16 +35,23 @@ if [[ ${1:-} == --tls ]]; then
 	tls=(--tls)
 	shift
 fi
-if (( $# < 2 )); then
-	echo "usage: $0 [--tls] <admin-user> <host:port> [<host:port> ...]" >&2
+if (( $# < 3 )); then
+	echo "usage: $0 [--tls] <env> <admin-user> <host:port> [<host:port> ...]   (env: dev, staging or prod)" >&2
 	exit 64
 fi
-admin=$1
-shift
+case $1 in
+dev | staging | prod) user=qpanel_$1 ;;
+*)
+	echo "Unknown environment '$1': use dev, staging or prod (the tests use dev's user)." >&2
+	exit 64
+	;;
+esac
+admin=$2
+shift 2
 
 read -rsp "Password of Redis user ${admin}: " admin_pw
 echo
-read -rsp "New password for Redis user qpanel: " pw1
+read -rsp "New password for Redis user ${user}: " pw1
 echo
 read -rsp "Repeat it: " pw2
 echo
@@ -62,8 +72,8 @@ unset admin_pw
 # Same rules as docs/redis.md, which explains each one.
 rules=(
 	reset on "#$hash"
-	'~qpanel:*'
-	resetchannels '&qpanel:*'
+	"~${user}:*"
+	resetchannels "&${user}:*"
 	+@connection +@transaction +@keyspace +@string +@hash +@list +@set +@sortedset
 	+@stream +@bitmap +@hyperloglog +@geo +@pubsub +@scripting
 	-@admin -@dangerous
@@ -78,7 +88,7 @@ for node in "$@"; do
 	port=${node##*:}
 	cli=(redis-cli "${tls[@]}" -h "$host" -p "$port" --user "$admin" --no-auth-warning)
 
-	out=$("${cli[@]}" ACL SETUSER qpanel "${rules[@]}" 2>&1)
+	out=$("${cli[@]}" ACL SETUSER "$user" "${rules[@]}" 2>&1)
 	if [[ $out != OK ]]; then
 		echo "$node: ACL SETUSER failed: $out" >&2
 		failed=1
@@ -96,10 +106,10 @@ for node in "$@"; do
 		failed=1
 	fi
 
-	allowed=$("${cli[@]}" ACL DRYRUN qpanel SET qpanel:bootstrap-check 1 2>&1)
-	denied=$("${cli[@]}" ACL DRYRUN qpanel GET not-qpanel 2>&1)
+	allowed=$("${cli[@]}" ACL DRYRUN "$user" SET "${user}:bootstrap-check" 1 2>&1)
+	denied=$("${cli[@]}" ACL DRYRUN "$user" GET not-qpanel 2>&1)
 	if [[ $allowed == OK && $denied != OK ]]; then
-		echo "$node: ok (qpanel:* allowed, other keys denied)"
+		echo "$node: ok (${user}:* allowed, other keys denied)"
 	else
 		echo "$node: unexpected DRYRUN result — allowed: '$allowed', denied: '$denied'" >&2
 		failed=1

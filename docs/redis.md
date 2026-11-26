@@ -1,8 +1,8 @@
-# Redis: qPanel ACL user
+# Redis: qPanel ACL users
 
-Gives qPanel its own space on the LAN Redis Cluster: one ACL user, `qpanel`, that can read and write only
-keys and Pub/Sub channels starting with `qpanel:`, and only with data commands. Staging gets its own
-user, `qpanel_staging`: [Staging](#staging).
+Gives each qPanel environment its own space on the LAN Redis Cluster: one ACL user per environment,
+`qpanel_dev`, `qpanel_staging` and `qpanel_prod`, that can read and write only keys and Pub/Sub channels
+starting with its own name and a colon, and only with data commands.
 
 **Requirements:** Redis **8.10.3 or later** on every node, in cluster mode, and `redis-cli` from the same
 release on the machine you work from.
@@ -13,9 +13,9 @@ Every command in this file and in the two setup guides was run, as written, on a
 ## Contents
 
 - [Overview](#overview)
+- [Environments](#environments)
 - [The gio.lan cluster](#the-giolan-cluster)
 - [Setup](#setup)
-- [Staging](#staging)
 - [ACL rules reference](#acl-rules-reference)
 - [Hash tags](#hash-tags)
 - [Operations](#operations)
@@ -25,19 +25,35 @@ Every command in this file and in the two setup guides was run, as written, on a
 
 | Item | Value |
 |---|---|
-| User | `qpanel` |
-| Keys | `qpanel:*` |
-| Pub/Sub channels | `qpanel:*` |
+| User | `qpanel_<env>`: `qpanel_dev`, `qpanel_staging`, `qpanel_prod` |
+| Keys | `qpanel_<env>:*` |
+| Pub/Sub channels | `qpanel_<env>:*` |
 | Database | `0`, the only one a cluster has |
 | Commands | Data commands only: no admin, no server-wide or cross-project commands |
-| Password | Stored on the nodes as its SHA-256 hash only |
+| Password | One per user, stored on the nodes as its SHA-256 hash only |
 
-A Redis Cluster has a single database, so there is no database to create. qPanel's database is its
-keyspace, `qpanel:*`. Keys appear on the first write, and the ACL user is what keeps qPanel inside that
-keyspace and the other projects out of it.
+A Redis Cluster has a single database, so there is no database to create. Each environment's database
+is its keyspace, `qpanel_<env>:*`. Keys appear on the first write, and the ACL user is what keeps each
+environment inside its keyspace and everything else out of it.
 
 > **ACL users are per node.** A cluster does not replicate them, so every setup creates the user on all
 > nodes, masters and replicas, and must run again whenever a node joins the cluster.
+
+## Environments
+
+| | This PC | Staging | Production |
+|---|---|---|---|
+| User | `qpanel_dev` | `qpanel_staging` | `qpanel_prod` |
+| Keys and Pub/Sub channels | `qpanel_dev:*` | `qpanel_staging:*` | `qpanel_prod:*` |
+| `REDIS_KEY` | `qpanel_dev:` | `qpanel_staging:` | `qpanel_prod:` |
+| Create it | now | before the first staging deploy | before the first production deploy |
+
+This PC runs both the app and the integration tests with `qpanel_dev`. The tests put `test:` after the
+prefix (`qpanel_dev:test:`), so they never touch the app's keys. CI uses its own throwaway cluster.
+
+Every name ends with its environment on purpose, as in PostgreSQL: a `_dev` value in a production env
+file stands out, and each user is refused every other environment's keys. ⚠️ Never put one environment's
+keys under another's prefix (e.g. `qpanel_prod:staging:`): that user could then read and overwrite them.
 
 ## The gio.lan cluster
 
@@ -64,31 +80,13 @@ node means adding it to the ACL script ([setup with the script](redis-setup-scri
 
 ## Setup
 
-All three ways create the same user with the same rules.
+All three ways create the same users with the same rules, one environment per run.
 
 | Way | Where | Guide |
 |---|---|---|
 | The ACL script on db1 | as root on db1, gio.lan cluster only | [redis-setup-script.md](redis-setup-script.md) |
 | By hand | any machine that reaches the nodes, any cluster | [redis-setup-manual.md](redis-setup-manual.md) |
-| `redis/bootstrap-acl.sh` | this repo, any machine that reaches the nodes; production user only | [Script](#script) |
-
-## Staging
-
-Staging is where a release is checked before it goes to production. It shares the cluster but gets its
-own user, so a staging deployment's password cannot read or change production keys, and the reverse:
-
-| | Production | Staging |
-|---|---|---|
-| User | `qpanel` | `qpanel_staging` |
-| Keys and Pub/Sub channels | `qpanel:*` | `qpanel_staging:*` |
-| `REDIS_KEY` | `qpanel:` | `qpanel_staging:` |
-
-The two patterns never overlap: `qpanel:*` needs a colon right after `qpanel`, so it does not match
-`qpanel_staging:…`. ⚠️ Never use `qpanel:staging:` as the staging prefix: it falls inside `qpanel:*`, so
-production could read and overwrite staging keys.
-
-Every other rule is the same as production. Steps: [with the script on db1](redis-setup-script.md#staging-user)
-or [by hand](redis-setup-manual.md#staging-user).
+| `redis/bootstrap-acl.sh` | this repo, any machine that reaches the nodes | [Script](#script) |
 
 ## ACL rules reference
 
@@ -97,8 +95,8 @@ or [by hand](redis-setup-manual.md#staging-user).
 | `reset` | Start from an empty user: no password, no keys, no channels, no commands |
 | `on` | User enabled |
 | `#<hash>` | Password, checked against its SHA-256 hash |
-| `~qpanel:*` | Read and write only keys starting with `qpanel:` |
-| `resetchannels &qpanel:*` | Publish and subscribe only on channels starting with `qpanel:` |
+| `~qpanel_<env>:*` | Read and write only keys starting with `qpanel_<env>:` |
+| `resetchannels &qpanel_<env>:*` | Publish and subscribe only on channels starting with `qpanel_<env>:` |
 | `+@connection` | `AUTH`, `HELLO`, `PING`, `SELECT`, `READONLY`, `CLIENT SETNAME` / `SETINFO` |
 | `+@transaction` | `MULTI`, `EXEC`, `DISCARD`, `WATCH` |
 | `+@keyspace` | `DEL`, `UNLINK`, `EXISTS`, `EXPIRE`, `TTL`, `TYPE`, `RENAME`, … |
@@ -122,33 +120,32 @@ several keys fails with `CROSSSLOT` unless all of them hash to the same slot. Ke
 together carry a hash tag, the part in braces, which alone decides the slot:
 
 ```
-qpanel:{family:<id>}:refresh
-qpanel:{family:<id>}:access
+<REDIS_KEY>{family:<id>}:refresh      e.g. qpanel_prod:{family:<id>}:refresh
+<REDIS_KEY>{family:<id>}:access       e.g. qpanel_prod:{family:<id>}:access
 ```
 
-On staging the same keys start with `qpanel_staging:`, e.g. `qpanel_staging:{family:<id>}:refresh`.
-
-They still start with `qpanel:`, so the ACL applies unchanged.
+They still start with the environment's prefix, so the ACL applies unchanged.
 
 ## Operations
 
-The commands below use `all_nodes` from [Before you start](redis-setup-manual.md#before-you-start). On db1, the ACL
-script followed by the same `ACL` command does the same on db1, db2 and db3, and saves.
+The commands below use `all_nodes` and `U` (the environment's user, e.g. `U=qpanel_prod`) from
+[Before you start](redis-setup-manual.md#before-you-start). On db1, the ACL script followed by the same
+`ACL` command does the same on db1, db2 and db3, and saves.
 
 ### Change the password with no downtime
 
 A user may hold several passwords at once, so the old one keeps working until the services have moved.
 
-1. Note the current hash: `ACL GETUSER qpanel` lists it under `passwords`.
+1. Note the current hash: `ACL GETUSER $U` lists it under `passwords`.
 2. Generate a new password and hash ([manual step 1](redis-setup-manual.md#1-generate-the-password)).
 3. Add the new hash, on every node:
    ```bash
-   all_nodes ACL SETUSER qpanel "#$QPANEL_HASH"
+   all_nodes ACL SETUSER "$U" "#$HASH"
    ```
-4. Put the new password in `REDIS_PASSWORD` and restart the qPanel services.
+4. Put the new password in that environment's `REDIS_PASSWORD` and restart its services.
 5. Remove the old hash, on every node, then persist ([manual step 3](redis-setup-manual.md#3-persist-the-user)):
    ```bash
-   all_nodes ACL SETUSER qpanel '!<old hash>'
+   all_nodes ACL SETUSER "$U" '!<old hash>'
    ```
 
 Rerunning [manual step 2](redis-setup-manual.md#2-create-the-user-on-every-node) also changes the password, but at once: the services fail until they restart with the
@@ -157,8 +154,9 @@ new one.
 ### A node joins the cluster
 
 Rebuild `NODES` ([Before you start](redis-setup-manual.md#before-you-start)), then run steps 2 to 4 of the manual setup
-again. On the nodes that already have the user they change nothing. With the script on db1: add the node to
-its server list, then rerun its step 3.
+again for each user (`qpanel_dev`, `qpanel_staging`, `qpanel_prod`). On the nodes that already have a user
+they change nothing. With the script on db1: add the node to its server list, then rerun its step 3 for
+each user.
 
 ### Find out why a command is refused
 
@@ -168,25 +166,27 @@ all_nodes ACL LOG 10
 
 Each entry names the user, the command, and the key or channel that was refused.
 
-### Remove qPanel
+### Remove an environment
 
 1. Delete its keys, as admin, on each master (check the list before deleting). One key per `UNLINK`:
    several keys in one call fail with `CROSSSLOT` unless they share a slot.
    ```bash
-   redis-cli -h <master> -p 6379 --user "$ADMIN" --scan --pattern 'qpanel:*'
-   redis-cli -h <master> -p 6379 --user "$ADMIN" --scan --pattern 'qpanel:*' \
+   redis-cli -h <master> -p 6379 --user "$ADMIN" --scan --pattern "$U:*"
+   redis-cli -h <master> -p 6379 --user "$ADMIN" --scan --pattern "$U:*" \
      | xargs -r -n 1 redis-cli -h <master> -p 6379 --user "$ADMIN" UNLINK
    ```
 2. Delete the user on every node, then persist ([manual step 3](redis-setup-manual.md#3-persist-the-user)):
    ```bash
-   all_nodes ACL DELUSER qpanel
+   all_nodes ACL DELUSER "$U"
    ```
 
 ## Script
 
-`redis/bootstrap-acl.sh` in this repo does steps 1 to 4 of the [manual setup](redis-setup-manual.md) in one go, with the same rules, and prompts for
-both passwords:
+`redis/bootstrap-acl.sh` in this repo does steps 1 to 4 of the [manual setup](redis-setup-manual.md)
+in one go, for one environment (`dev`, `staging` or `prod`), with the same rules, and prompts for both
+passwords:
 
 ```bash
-redis/bootstrap-acl.sh <admin-user> <host:port> [<host:port> ...]
+redis/bootstrap-acl.sh <env> <admin-user> <host:port> [<host:port> ...]
+redis/bootstrap-acl.sh dev default 192.168.100.201:6379 192.168.100.202:6379 192.168.100.203:6379
 ```
