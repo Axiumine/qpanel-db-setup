@@ -4,7 +4,7 @@
 # Creates (or resets) the ACL user `qpanel` on every node of the cluster: keys and Pub/Sub channels
 # limited to `qpanel:*`, data commands only (no @admin, no @dangerous, nothing that lists or flushes
 # what other projects own), plus the read-only CLUSTER subcommands a cluster client needs to discover
-# the topology. Manual steps and the meaning of each rule: docs/redis.md.
+# the topology. Manual steps: docs/redis-setup-manual.md. The meaning of each rule: docs/redis.md.
 #
 # ⚠️ Redis keeps ACL users per node — they are NOT propagated across a cluster. List every master AND
 # every replica, and run this again whenever a node is added.
