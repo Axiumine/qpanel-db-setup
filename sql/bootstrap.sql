@@ -16,7 +16,7 @@
 --
 -- Idempotent: re-running it changes nothing that exists and never touches an existing password.
 --
--- Passwords: for a role created by this run, psql asks for the password at a hidden prompt (\password),
+-- Passwords: for a role that has no password yet, psql asks for one at a hidden prompt (\password),
 -- hashes it with SCRAM on this machine and sends only the hash — the plaintext never reaches this file,
 -- the shell history or the server log. Non-interactive use (CI) may pass -v migrator_password=… and
 -- -v app_password=… instead; those are sent as plaintext SQL, so keep that to throwaway databases.
@@ -52,16 +52,22 @@ ALTER ROLE qpanel_app SET timezone = 'UTC';
 ALTER ROLE qpanel_app SET statement_timeout = '15s';
 ALTER ROLE qpanel_app SET idle_in_transaction_session_timeout = '60s';
 
+-- Ask for every role still without a password, not only the ones this run created: a mistyped
+-- confirmation stops the script after CREATE ROLE, and the rerun must ask again.
+SELECT NOT EXISTS (SELECT FROM pg_authid WHERE rolname = 'qpanel_migrator' AND rolpassword IS NOT NULL) AS ask_migrator,
+       NOT EXISTS (SELECT FROM pg_authid WHERE rolname = 'qpanel_app' AND rolpassword IS NOT NULL) AS ask_app
+\gset
+
 \if :{?migrator_password}
   ALTER ROLE qpanel_migrator PASSWORD :'migrator_password';
-\elif :new_migrator
+\elif :ask_migrator
   \echo 'Choose the password for qpanel_migrator (typed twice, hidden):'
   \password qpanel_migrator
 \endif
 
 \if :{?app_password}
   ALTER ROLE qpanel_app PASSWORD :'app_password';
-\elif :new_app
+\elif :ask_app
   \echo 'Choose the password for qpanel_app (typed twice, hidden):'
   \password qpanel_app
 \endif
