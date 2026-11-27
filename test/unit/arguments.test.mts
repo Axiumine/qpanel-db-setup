@@ -41,9 +41,16 @@ describe('parseInvocation', () => {
     expect(() => parseInvocation(['up', '--force'])).toThrow(/--force/)
   })
 
-  it('has a usage text that lists every command and the option', () => {
-    for (const word of ['up', 'down', 'status', 'create <name>', '--test', 'DATABASE_MIGRATOR_URL_TEST']) {
-      expect(USAGE).toContain(word)
-    }
+  it('has a usage text that lists every command and the option, one per line', () => {
+    expect(USAGE.split('\n')).toEqual([
+      'Usage: node src/bin.mts <command> [--test]',
+      '',
+      '  up              apply every pending migration',
+      '  down            revert the last applied migration',
+      '  status          list every migration and whether it is applied',
+      '  create <name>   write a new, empty migration file',
+      '',
+      '  --test          target the test database (DATABASE_MIGRATOR_URL_TEST) instead of DATABASE_MIGRATOR_URL'
+    ])
   })
 })

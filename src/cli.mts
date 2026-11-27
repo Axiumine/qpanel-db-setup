@@ -51,15 +51,27 @@ export async function main(argv: readonly string[], context: CliContext): Promis
     return 2
   }
 
-  let secrets: string[] = []
-  try {
-    if (invocation.command === 'create') {
+  // `create` and a missing URL fail before any connection string exists, so their messages have nothing to redact.
+  if (invocation.command === 'create') {
+    try {
       out(`Created ${await createMigration(migrationsDir, invocation.name, new Date())}`)
       return 0
+    } catch (error) {
+      err(messageOf(error))
+      return 1
     }
+  }
 
-    const target = resolveTarget(invocation.test, env)
-    secrets = secretsOf(target.url)
+  let target: ReturnType<typeof resolveTarget>
+  try {
+    target = resolveTarget(invocation.test, env)
+  } catch (error) {
+    err(messageOf(error))
+    return 1
+  }
+
+  const secrets = secretsOf(target.url)
+  try {
     const db = openDatabase(target.url)
     try {
       out(`Target: ${target.label} database, as ${await assertMigratorRole(db)}`)
