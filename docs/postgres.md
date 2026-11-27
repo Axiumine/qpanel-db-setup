@@ -2,14 +2,17 @@
 
 qPanel runs in four environments on `postgres.gio.lan`. Each has its own database and its own two login
 roles, and nothing is shared between them. `sql/bootstrap.sql` creates one environment per run
-(`-v env=dev`, `test`, `staging` or `prod`). This file says how to run it, what to add to `pg_hba.conf`,
-how to check the result, and which env lines to fill in.
+(`-v env=dev`, `test`, `staging` or `prod`). This file says how to run it, how `pg_hba` admits the roles,
+how to check the result, which env lines to fill in, and how to create the tables with the migrations.
 
-**Requirements:** a superuser on the server (`postgres`), `psql` on the machine you run it from, and the
-`citext` extension on the server (it ships with the Debian `postgresql` package).
+**Requirements:** a superuser on the server (`postgres`), `psql` on the machine you run it from, the
+`citext` extension on the server (it ships with the Debian `postgresql` package), and PostgreSQL 18 or
+later for the migrations (they use the built-in `uuidv7()`).
 
 `bootstrap.sql` and every SQL and `psql` command below were run, for all four environments, on a local
-PostgreSQL 16 with `psql` 19. The `scp` / `ssh` lines were not: they depend on your server.
+PostgreSQL 16 with `psql` 19. Since then CI proves `bootstrap.sql` twice, and the migrations, on PostgreSQL
+18.7, the version of the servers (`.github/workflows/gates.yml`). The `scp` / `ssh` lines were not run: they
+depend on your server.
 
 ## Contents
 
@@ -18,9 +21,10 @@ PostgreSQL 16 with `psql` 19. The `scp` / `ssh` lines were not: they depend on y
 - [The gio.lan server](#the-giolan-server)
 - [1. Generate the passwords](#1-generate-the-passwords)
 - [2. Run bootstrap.sql](#2-run-bootstrapsql)
-- [3. Allow the roles in pg_hba.conf](#3-allow-the-roles-in-pg_hbaconf)
+- [3. Allow the roles in pg_hba](#3-allow-the-roles-in-pg_hba)
 - [4. Verify](#4-verify)
 - [5. Configure qPanel](#5-configure-qpanel)
+- [6. Create the tables](#6-create-the-tables)
 - [What each role can do](#what-each-role-can-do)
 - [Operations](#operations)
 
@@ -65,6 +69,8 @@ connect as a migrator.
 | Port | `5432` |
 | TLS | none, `sslmode=disable` (owner decision); SCRAM keeps passwords off the wire |
 | Password hashing | `scram-sha-256` |
+| High availability | Patroni: `postgres.gio.lan` follows the leader, and `pg_hba` lives in Patroni's configuration (step 3), not in a file you edit |
+| Version | PostgreSQL 18 |
 | This PC | `192.168.100.10` |
 
 ## 1. Generate the passwords
@@ -115,7 +121,7 @@ Enter it again:
 ```
 
 psql hashes each password with SCRAM on your side, so the server, its log and the shell history never
-see the plaintext. The script then reports what exists, and prints the lines for steps 3 and 5:
+see the plaintext. The script then reports what exists, and prints what steps 3, 5 and 6 need:
 
 ```
        rolname       | login | superuser | conn_limit | has_password
@@ -127,16 +133,11 @@ see the plaintext. The script then reports what exists, and prints the lines for
 ------------+---------------------
  qpanel_dev | qpanel_dev_migrator
 
- hba_file
------------------------------------------
- /etc/postgresql/<version>/main/pg_hba.conf
-
 Next steps for dev (docs/postgres.md):
 
-1. Add this line to the hba_file above, ABOVE any broader rule. <client IP> is the machine the
-   environment runs on (this PC for dev and test). Then, as postgres: SELECT pg_reload_conf();
-
-      host  qpanel_dev  qpanel_dev_migrator,qpanel_dev_app  <client IP>/32  scram-sha-256
+1. pg_hba is managed by Patroni, not by hand. The cluster already has
+   host all all 192.168.100.0/24 md5, which admits both roles: nothing to add unless the
+   machine the environment runs on is outside that range (docs/postgres.md, step 3).
 
 2. Put the passwords you just chose into these lines:
 
@@ -144,6 +145,9 @@ Next steps for dev (docs/postgres.md):
       DATABASE_URL=postgresql://qpanel_dev_app:<password>@postgres.gio.lan:5432/qpanel_dev?sslmode=disable
    BEs/qpanel-db-setup/.env (never in .env.shared):
       DATABASE_MIGRATOR_URL=postgresql://qpanel_dev_migrator:<password>@postgres.gio.lan:5432/qpanel_dev?sslmode=disable
+
+3. Create the tables, from BEs/qpanel-db-setup (docs/postgres.md, step 6):
+      yarn migrate:up
 ```
 
 `has_password` must be `t` for both roles. If the two passwords you typed differ, the script stops with
@@ -152,36 +156,59 @@ Next steps for dev (docs/postgres.md):
 The script is safe to rerun at any time: it creates only what is missing and never changes an existing
 password. It refuses to continue if the database already exists with another owner.
 
-## 3. Allow the roles in pg_hba.conf
+## 3. Allow the roles in pg_hba
 
-Open the file printed as `hba_file` in step 2, on the server, and add the environment's line **above**
-any broader rule that would match first:
+**Patroni owns `pg_hba` on this cluster.** It writes `pg_hba.conf` itself from its own configuration, so
+a line added to the file by hand is erased the next time Patroni rewrites it (a restart, a switchover, a
+configuration change). Never edit the file. The rules live in the `postgresql.pg_hba` key of Patroni's
+dynamic configuration, shared by every node.
+
+The cluster already carries this rule:
 
 ```
-host  qpanel_dev      qpanel_dev_migrator,qpanel_dev_app          192.168.100.10/32       scram-sha-256
-host  qpanel_test     qpanel_test_migrator,qpanel_test_app        192.168.100.10/32       scram-sha-256
-host  qpanel_staging  qpanel_staging_migrator,qpanel_staging_app  <staging machine>/32    scram-sha-256
-host  qpanel_prod     qpanel_prod_migrator,qpanel_prod_app        <production machine>/32 scram-sha-256
+host all all 192.168.100.0/24 md5
 ```
 
-Each line lets two roles reach only their own database, only from the machine that runs that
-environment, only with SCRAM. Replace the placeholders with the machines' IP addresses when you create
-staging and production.
+It admits every qPanel role from the LAN, so **the four environments need no new line**. An `md5` entry
+does not force the old hash: for a role whose password is stored as a SCRAM verifier, which is what
+`bootstrap.sql` makes (psql hashes it with SCRAM before it leaves your machine), PostgreSQL runs SCRAM
+for an `md5` line. The password still never crosses the wire in plaintext.
 
-Before reloading, check that the server reads the lines and finds no error in the file (as `postgres`,
-in `psql`):
+Check it from a node, as `postgres`. The rule must be there and the roles must hold SCRAM verifiers:
+
+```bash
+patronictl show-config | grep -A20 pg_hba
+```
 
 ```sql
-SELECT line_number, database, user_name, address, auth_method, error
+SELECT line_number, database, user_name, address, netmask, auth_method, error
 FROM pg_hba_file_rules
-WHERE array_to_string(database, ',') LIKE 'qpanel%' OR error IS NOT NULL;
+WHERE error IS NOT NULL OR address = '192.168.100.0';
+
+SELECT rolname, left(rolpassword, 14) AS verifier
+FROM pg_authid WHERE rolname LIKE 'qpanel\_%' ORDER BY 1;
 ```
 
-One row per qPanel line, each with an empty `error`. Then reload:
+The first query returns the LAN rule and no row with an `error`. The second returns `SCRAM-SHA-256$`
+for every role.
 
-```sql
-SELECT pg_reload_conf();
+**Only if** an environment runs on a machine outside `192.168.100.0/24` (staging and production, if they
+live elsewhere), add a narrower rule for it through Patroni, never in the file. Edit the configuration
+(it opens an editor, and asks to confirm the diff before it applies it to every node):
+
+```bash
+patronictl edit-config
 ```
+
+Under `postgresql: pg_hba:` add the line, in the same list as the existing rules and **above** any
+broader rule that would match first:
+
+```
+host  qpanel_staging  qpanel_staging_migrator,qpanel_staging_app  <staging machine>/32  scram-sha-256
+```
+
+Patroni reloads the nodes itself; no `pg_reload_conf()` is needed. Run the two queries above on each
+node afterwards.
 
 ## 4. Verify
 
@@ -213,8 +240,9 @@ Then try another environment's database (for `prod`, use `qpanel_dev` instead):
 PGPASSWORD=$APP_PW psql "$PG dbname=qpanel_prod user=qpanel_${QENV}_app" -X -c 'SELECT 1'
 ```
 
-It must fail: `pg_hba.conf rejects connection` (or `no pg_hba.conf entry`), or, if a broader rule lets it
-through, `permission denied for database "qpanel_prod"`. Then clear the shell:
+It must fail with `permission denied for database "qpanel_prod"`: the LAN rule of step 3 lets the login
+through, and `REVOKE ALL ON DATABASE … FROM PUBLIC` in `bootstrap.sql` is what stops it. Then clear the
+shell:
 
 ```bash
 unset APP_PW MIG_PW
@@ -264,6 +292,37 @@ integration tests run only on this PC and in CI.
 The hex passwords from step 1 go in as they are. A password with other characters must be
 percent-encoded in the URL.
 
+## 6. Create the tables
+
+`bootstrap.sql` leaves an empty database. The tables come from the migrations in
+`BEs/qpanel-db-setup/migrations/`, run by the migrator role, from `BEs/qpanel-db-setup`, with the
+migrator URL of step 5 in its `.env`:
+
+```bash
+yarn migrate:status        # what is applied and what is pending, nothing changes
+yarn migrate:up            # apply every pending migration, in one transaction
+yarn migrate:down          # revert the last applied migration
+yarn migrate:create <name> # a new, empty migration file (kebab-case name)
+```
+
+Add `--test` to any of them to use `DATABASE_MIGRATOR_URL_TEST` and `qpanel_test` instead of
+`DATABASE_MIGRATOR_URL` and the environment of the `.env`. Nothing else chooses the target: to migrate
+staging or production, run it on the machine whose `.env` holds that migrator URL.
+
+What the runner guarantees, and why:
+
+- It connects only as a role whose name ends in `_migrator`, and refuses before it changes anything
+  otherwise. The services' app role has no DDL, so it could not migrate anyway; this stops a wrong URL in
+  the wrong place from reaching the schema as someone else.
+- It never prints a URL or a password, not even inside a driver's error message.
+- All pending migrations run in **one transaction**: a failure in the third leaves the database as it was.
+- The bookkeeping tables, `qpanel.kysely_migration` and `qpanel.kysely_migration_lock`, live in the
+  `qpanel` schema, owned by the migrator. The last migration revokes the app role's access to them.
+- `migrate:down` reverts one migration. Every migration has a working `down`, and the tests prove that
+  reverting all of them and applying them again gives back the same schema.
+
+Migrations are immutable once applied anywhere: to change a table, add a new migration.
+
 ## What each role can do
 
 The same in every environment, each on its own database only:
@@ -275,7 +334,7 @@ The same in every environment, each on its own database only:
 | Connect to `qpanel_<env>` | yes, as owner | yes (`CONNECT`, `TEMPORARY`) |
 | Connect to another environment's database | no | no |
 | Create, alter, drop tables in `qpanel` | yes | no |
-| `SELECT`, `INSERT`, `UPDATE`, `DELETE` rows | yes | yes, on every table the migrator creates |
+| `SELECT`, `INSERT`, `UPDATE`, `DELETE` rows | yes | yes, on every table the migrator creates, except Kysely's two bookkeeping tables (revoked) and `audit_event`, where it can only `INSERT` and `SELECT` |
 | Sequences | yes | `USAGE`, `SELECT` |
 | Functions | yes | `EXECUTE` on the migrator's functions; nobody else gets them by default |
 | `public` schema | closed | closed |
@@ -307,5 +366,5 @@ DROP DATABASE IF EXISTS qpanel_dev WITH (FORCE);
 DROP ROLE IF EXISTS qpanel_dev_app, qpanel_dev_migrator;
 ```
 
-`WITH (FORCE)` (PostgreSQL 13 or later) closes open connections first. Then remove the environment's line
-from `pg_hba.conf` and reload.
+`WITH (FORCE)` (PostgreSQL 13 or later) closes open connections first. If you added a rule for this
+environment to Patroni's `pg_hba` (step 3), remove it with `patronictl edit-config`.

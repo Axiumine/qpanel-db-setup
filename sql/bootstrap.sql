@@ -31,7 +31,8 @@
 -- No TLS: the connection to postgres.gio.lan is plain TCP (owner decision); SCRAM keeps passwords off
 -- the wire, and stored secrets travel only as application-encrypted ciphertext.
 --
--- It ends by printing this environment's pg_hba.conf line and env lines. Guide: docs/postgres.md.
+-- It ends by printing what to check in pg_hba, this environment's env lines and the command that creates
+-- its tables. Guide: docs/postgres.md.
 
 \set ON_ERROR_STOP on
 \set SHOW_CONTEXT never
@@ -137,24 +138,22 @@ SELECT r.rolname, r.rolcanlogin AS login, r.rolsuper AS superuser, r.rolconnlimi
        r.rolpassword IS NOT NULL AS has_password
 FROM pg_authid r WHERE r.rolname IN (:'migrator', :'app') ORDER BY 1;
 SELECT datname, pg_get_userbyid(datdba) AS owner FROM pg_database WHERE datname = :'db';
-SHOW hba_file;
 
--- 5. What to do next: the pg_hba.conf line and the env lines of this environment -------------------
+-- 5. What to do next: pg_hba and the env lines of this environment ---------------------------------
 
-SELECT format('host  %s  %s,%s  <client IP>/32  scram-sha-256', :'db', :'migrator', :'app') AS hba_line,
-       format('DATABASE_URL%s=postgresql://%s:<password>@postgres.gio.lan:5432/%s?sslmode=disable',
+SELECT format('DATABASE_URL%s=postgresql://%s:<password>@postgres.gio.lan:5432/%s?sslmode=disable',
               CASE :'env' WHEN 'test' THEN '_TEST' ELSE '' END, :'app', :'db') AS app_url,
        format('DATABASE_MIGRATOR_URL%s=postgresql://%s:<password>@postgres.gio.lan:5432/%s?sslmode=disable',
-              CASE :'env' WHEN 'test' THEN '_TEST' ELSE '' END, :'migrator', :'db') AS migrator_url
+              CASE :'env' WHEN 'test' THEN '_TEST' ELSE '' END, :'migrator', :'db') AS migrator_url,
+       format('yarn migrate:up%s', CASE :'env' WHEN 'test' THEN ' --test' ELSE '' END) AS migrate_command
 \gset
 
 \echo
 \echo 'Next steps for' :env '(docs/postgres.md):'
 \echo
-\echo '1. Add this line to the hba_file above, ABOVE any broader rule. <client IP> is the machine the'
-\echo '   environment runs on (this PC for dev and test). Then, as postgres: SELECT pg_reload_conf();'
-\echo
-\echo '     ' :hba_line
+\echo '1. pg_hba is managed by Patroni, not by hand. The cluster already has'
+\echo '   host all all 192.168.100.0/24 md5, which admits both roles: nothing to add unless the machine the'
+\echo '   environment runs on is outside that range (docs/postgres.md, step 3).'
 \echo
 \echo '2. Put the passwords you just chose into these lines:'
 \echo
@@ -162,3 +161,6 @@ SELECT format('host  %s  %s,%s  <client IP>/32  scram-sha-256', :'db', :'migrato
 \echo '     ' :app_url
 \echo '   BEs/qpanel-db-setup/.env (never in .env.shared):'
 \echo '     ' :migrator_url
+\echo
+\echo '3. Create the tables, from BEs/qpanel-db-setup (docs/postgres.md, step 6):'
+\echo '     ' :migrate_command
