@@ -1,0 +1,395 @@
+# The gates of qpanel-db-setup, run on GitHub — the second caller of the gates the
+# .githooks/ hooks run locally: the same commands, on a second machine.
+#
+# ⚠️ Every job of every workflow runs on the owner's self-hosted runners and never on a
+# GitHub-hosted image: `runs-on: [self-hosted, Linux, X64]`. The runners never use the
+# LAN: they install straight from npmjs.org, and the read-only npm token that lets
+# Yarn fetch the private @thedoctorweb_agency/qpanel-* packages lives in the runner user's
+# home Yarn config, on the runner host. Nothing about it is in this file, and this file
+# references no secret. Every password below is a throwaway one, made up for a database and
+# a cluster that exist for the length of this job.
+#
+# ⚠️ The job id and name `gates` must not be renamed: a branch protection rule, the day
+# the plan allows one, refers to it by that exact string.
+#
+# ⚠️ YAML forbids tabs.
+#
+# ⚠️ Every `uses:` is pinned to a commit SHA, not a tag: a tag is mutable. The two datastore
+# images are pinned by digest for the same reason.
+#
+# This is the one package that can be tested before it has a package.json, because two of
+# its files are not JavaScript: `sql/bootstrap.sql` and `redis/bootstrap-acl.sh`. So the job
+# starts the datastores qPanel runs on — PostgreSQL and a Redis cluster — and proves both
+# bootstrap scripts against them. Docker is allowed in CI for exactly this: throwaway test
+# datastores. The runner hosts may lack psql and redis-cli, so every client runs inside the
+# datastore's own image.
+#
+#   PostgreSQL  a `services:` container. `sql/bootstrap.sql -v env=test` runs TWICE to show it is
+#               idempotent, and then the roles and the database owner are asserted.
+#   Redis       a three-master cluster of `docker run` containers on the host network (a
+#               `services:` entry is one container, and a cluster is three). `redis/bootstrap-acl.sh`
+#               creates the `qpanel_dev` ACL user on every node, and its own DRYRUN checks must pass.
+#
+# Both steps need no package.json. The package gates that follow need one, and without it they
+# are skipped with a notice: the moment package.json exists every gate it declares is mandatory,
+# and `yarn test:cov` here runs against the PostgreSQL started below, not a unit-only subset.
+name: Gates
+
+on:
+  push:
+    branches: ['main']
+  pull_request:
+    branches: ['main']
+
+permissions:
+  contents: read
+
+jobs:
+  gates:
+    name: gates
+    runs-on: [self-hosted, Linux, X64]
+    # ⚠️ 120: an exceeded `timeout-minutes` reports as `cancelled`, never as `failure`, which
+    # reads like somebody pressed a button rather than like a budget running out. Mutation is the
+    # slow gate. This stays a cap and not a removal: a hung job still dies.
+    timeout-minutes: 120
+    env:
+      # Throwaway values for a datastore that lives and dies with this job. They are not secrets and
+      # are never used anywhere else; every command below reads them through these names.
+      CI_PG_SUPERUSER_PASSWORD: throwaway-postgres-superuser
+      CI_MIGRATOR_PASSWORD: throwaway-migrator-password
+      CI_APP_PASSWORD: throwaway-app-password
+      CI_REDIS_PASSWORD: throwaway-redis-admin-password
+      CI_REDIS_USER_PASSWORD: throwaway-redis-dev-user-password
+    services:
+      postgres:
+        image: postgres:16.16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
+        env:
+          POSTGRES_PASSWORD: throwaway-postgres-superuser
+        # A container port with no host port publishes to a random free one, so two jobs on one
+        # runner host never collide. It is read back as job.services.postgres.ports['5432'].
+        ports:
+          - 5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # ---------------------------------------------------------------------------------------
+      # PostgreSQL: sql/bootstrap.sql, twice.
+      #
+      # Through `docker exec -i <container> psql … -f -` with the file on stdin: the runner host
+      # may have no psql, and the container's own client is the matching version anyway. The
+      # superuser connects over the container's local socket. The two passwords come from the job
+      # env as references, so they never sit on a line of their own in this file.
+      # ---------------------------------------------------------------------------------------
+      - name: Bootstrap PostgreSQL, first run (sql/bootstrap.sql -v env=test)
+        run: >-
+          docker exec -i ${{ job.services.postgres.id }}
+          psql -U postgres -v ON_ERROR_STOP=1 -v env=test
+          -v migrator_password="$CI_MIGRATOR_PASSWORD" -v app_password="$CI_APP_PASSWORD"
+          -f - < sql/bootstrap.sql
+
+      - name: Bootstrap PostgreSQL, second run (idempotent)
+        run: >-
+          docker exec -i ${{ job.services.postgres.id }}
+          psql -U postgres -v ON_ERROR_STOP=1 -v env=test
+          -v migrator_password="$CI_MIGRATOR_PASSWORD" -v app_password="$CI_APP_PASSWORD"
+          -f - < sql/bootstrap.sql
+
+      - name: Assert the roles, the database owner and the privileges
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+
+          pg() { docker exec -i "$PG_CONTAINER" psql -U postgres -XqAt -v ON_ERROR_STOP=1 "$@"; }
+          failed=0
+          expect() {
+            if [ "$2" = "$3" ]; then
+              echo "ok    $1"
+            else
+              echo "FAIL  $1" >&2
+              echo "      wanted: $2" >&2
+              echo "      got:    $3" >&2
+              failed=1
+            fi
+          }
+
+          # Exactly two roles for this environment: both can log in, neither is a superuser or can create
+          # databases or roles, each has a password, and the connection limits are the script's own.
+          expect 'the two roles of env=test, and only those' \
+            $'qpanel_test_app:true:false:false:false:40:true\nqpanel_test_migrator:true:false:false:false:5:true' \
+            "$(pg -c "SELECT rolname || ':' || rolcanlogin || ':' || rolsuper || ':' || rolcreatedb || ':' || rolcreaterole || ':' || rolconnlimit || ':' || (rolpassword IS NOT NULL) FROM pg_authid WHERE rolname LIKE 'qpanel\_%' ORDER BY rolname")"
+
+          expect 'the database exists once, and is owned by the migrator' \
+            'qpanel_test:qpanel_test_migrator' \
+            "$(pg -c "SELECT datname || ':' || pg_get_userbyid(datdba) FROM pg_database WHERE datname LIKE 'qpanel\_%'")"
+
+          expect 'the schema qpanel is owned by the migrator' \
+            'qpanel_test_migrator' \
+            "$(pg -d qpanel_test -c "SELECT pg_get_userbyid(nspowner) FROM pg_namespace WHERE nspname = 'qpanel'")"
+
+          expect 'citext lives in the qpanel schema' \
+            'qpanel' \
+            "$(pg -d qpanel_test -c "SELECT extnamespace::regnamespace::text FROM pg_extension WHERE extname = 'citext'")"
+
+          # has_database_privilege() cannot name PUBLIC, so read the ACL: grantee 0 is PUBLIC.
+          expect 'PUBLIC has no CONNECT on the database' \
+            'f' \
+            "$(pg -c "SELECT COALESCE(bool_or(grantee = 0), false) FROM aclexplode((SELECT datacl FROM pg_database WHERE datname = 'qpanel_test')) WHERE privilege_type = 'CONNECT'")"
+
+          expect 'the app role can connect, and the migrator can too' \
+            'true:true' \
+            "$(pg -c "SELECT has_database_privilege('qpanel_test_app', 'qpanel_test', 'CONNECT') || ':' || has_database_privilege('qpanel_test_migrator', 'qpanel_test', 'CONNECT')")"
+
+          # The app role owns nothing and has no DDL: this is what makes `audit_event` append-only later.
+          # The DO block catches the one error that proves it (insufficient_privilege, whatever language the
+          # server speaks) and raises a different one if the table gets created. psql exits non-zero on any
+          # other failure too, a connection that never opened included, so only a denied CREATE reads as ok.
+          if pg -d qpanel_test -f - > /dev/null 2>&1 << 'SQL'; then
+          SET ROLE qpanel_test_app;
+          DO $$
+          BEGIN
+            CREATE TABLE qpanel.ci_must_fail (id integer);
+            RAISE EXCEPTION 'the app role created a table';
+          EXCEPTION WHEN insufficient_privilege THEN
+            RAISE NOTICE 'denied';
+          END
+          $$;
+          SQL
+            echo 'ok    the app role cannot run DDL in the qpanel schema'
+          else
+            echo 'FAIL  the app role was not refused a CREATE TABLE (or the check could not run)' >&2
+            failed=1
+          fi
+
+          # A table the migrator creates is readable and writable by the app role at once, through the
+          # default privileges the script set. Rolled back: the database is left as it was.
+          expect 'a migrator-owned table is usable by the app role through default privileges' \
+            '1' \
+            "$(pg -d qpanel_test -f - << 'SQL' | tail -n 1
+          BEGIN;
+          SET LOCAL ROLE qpanel_test_migrator;
+          CREATE TABLE qpanel.ci_probe (id integer);
+          SET LOCAL ROLE qpanel_test_app;
+          INSERT INTO qpanel.ci_probe VALUES (1);
+          SELECT count(*) FROM qpanel.ci_probe;
+          ROLLBACK;
+          SQL
+          )"
+
+          exit "$failed"
+
+      # ---------------------------------------------------------------------------------------
+      # Redis: a three-master cluster, then redis/bootstrap-acl.sh against it.
+      #
+      # `--network host`, because a cluster node announces the address it was reached on and every
+      # client here is on the same host. The ports come from the run id, so concurrent jobs on one
+      # runner host do not collide: node ports BASE+1..3, and the cluster bus is the node port plus
+      # 10000, which keeps every port below the ephemeral range. Each node writes a config file, because
+      # bootstrap-acl.sh persists its user with `CONFIG REWRITE` and Redis refuses that without one.
+      # ---------------------------------------------------------------------------------------
+      - name: Start a three-master Redis cluster
+        run: |
+          set -euo pipefail
+          image='redis:8.10.3@sha256:91cc9227bca4d2f717b1ad33d2ebba8127c16b0c2ca731dd9e6010d7629227a5'
+          prefix="qpanel-ci-redis-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          base=$((12000 + (GITHUB_RUN_ID % 1000) * 10))
+          {
+            echo "REDIS_CI_IMAGE=$image"
+            echo "REDIS_CI_PREFIX=$prefix"
+            echo "REDIS_CI_BASE=$base"
+          } >> "$GITHUB_ENV"
+
+          for i in 1 2 3; do
+            docker run -d --name "$prefix-$i" --network host "$image" sh -c '
+              printf "%s\n" "port $0" "bind 127.0.0.1" "protected-mode no" "cluster-enabled yes" \
+                "cluster-config-file /data/nodes.conf" "cluster-node-timeout 5000" \
+                "appendonly no" "save \"\"" "requirepass $1" "masterauth $1" > /tmp/redis.conf
+              exec redis-server /tmp/redis.conf
+            ' "$((base + i))" "$CI_REDIS_PASSWORD" > /dev/null
+          done
+
+          for i in 1 2 3; do
+            for attempt in $(seq 1 30); do
+              if docker exec -e REDISCLI_AUTH="$CI_REDIS_PASSWORD" "$prefix-$i" redis-cli -p "$((base + i))" ping 2> /dev/null | grep -qx PONG; then
+                break
+              fi
+              if [ "$attempt" = 30 ]; then
+                echo "node $i never answered" >&2
+                docker logs "$prefix-$i" >&2 || true
+                exit 1
+              fi
+              sleep 1
+            done
+          done
+
+          docker run --rm --network host -e REDISCLI_AUTH="$CI_REDIS_PASSWORD" "$image" \
+            redis-cli --cluster create "127.0.0.1:$((base + 1))" "127.0.0.1:$((base + 2))" "127.0.0.1:$((base + 3))" \
+            --cluster-replicas 0 --cluster-yes
+
+          for attempt in $(seq 1 30); do
+            if docker exec -e REDISCLI_AUTH="$CI_REDIS_PASSWORD" "$prefix-1" redis-cli -p "$((base + 1))" cluster info | grep -q 'cluster_state:ok'; then
+              break
+            fi
+            if [ "$attempt" = 30 ]; then
+              echo 'the cluster never reached cluster_state:ok' >&2
+              exit 1
+            fi
+            sleep 1
+          done
+
+      # The script reads the admin password and the new user's password (twice) from stdin, which is how
+      # it is fed here; the new password must be at least 24 characters. It runs inside the Redis image
+      # because the runner host may lack redis-cli, with the repo's redis/ folder mounted read-only.
+      # Its exit status is the DRYRUN verdict: non-zero if any node refused the rules, did not persist
+      # them, or answered the allowed/denied probe the wrong way. The output is counted as well, so a
+      # script that exits 0 having checked fewer than three nodes still fails.
+      - name: Bootstrap the Redis ACL user (redis/bootstrap-acl.sh dev default <nodes>)
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/redis-acl.out"
+          printf '%s\n%s\n%s\n' "$CI_REDIS_PASSWORD" "$CI_REDIS_USER_PASSWORD" "$CI_REDIS_USER_PASSWORD" |
+            docker run --rm -i --network host -v "$PWD/redis":/work:ro "$REDIS_CI_IMAGE" \
+              bash /work/bootstrap-acl.sh dev default \
+              "127.0.0.1:$((REDIS_CI_BASE + 1))" "127.0.0.1:$((REDIS_CI_BASE + 2))" "127.0.0.1:$((REDIS_CI_BASE + 3))" |
+            tee "$out"
+          checked="$(grep -cF ': ok (qpanel_dev:* allowed, other keys denied)' "$out" || true)"
+          if [ "$checked" != 3 ]; then
+            echo "DRYRUN passed on $checked of 3 nodes" >&2
+            exit 1
+          fi
+
+      - name: Assert the ACL user works through the cluster, and only inside its prefix
+        run: |
+          set -euo pipefail
+          # The last line of the answer: in cluster mode redis-cli may print a `-> Redirected to slot` line first.
+          cli() {
+            docker run --rm --network host -e REDISCLI_AUTH="$CI_REDIS_USER_PASSWORD" "$REDIS_CI_IMAGE" \
+              redis-cli -c -p "$((REDIS_CI_BASE + 1))" --user qpanel_dev --no-auth-warning "$@" 2>&1 | tail -n 1
+          }
+          # A hash-tagged key under the prefix: the slot may live on any of the three masters, and -c follows
+          # the redirect the way a cluster client does.
+          [ "$(cli SET 'qpanel_dev:{family:1}:refresh' 1)" = OK ]
+          [ "$(cli GET 'qpanel_dev:{family:1}:refresh')" = 1 ]
+          # Another project's key is refused.
+          if cli GET 'other_project:key' | grep -q 'NOPERM'; then
+            echo 'ok    a key outside qpanel_dev:* is refused'
+          else
+            echo 'FAIL  a key outside qpanel_dev:* was not refused' >&2
+            exit 1
+          fi
+
+      # ---------------------------------------------------------------------------------------
+      # The package gates. They need a package.json, which this repo does not have yet.
+      # ---------------------------------------------------------------------------------------
+      - name: Is there a package yet
+        id: scaffold
+        run: |
+          if [ -f package.json ]; then
+            echo 'present=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'present=false' >> "$GITHUB_OUTPUT"
+            echo '::notice title=Pre-scaffold::No package.json yet, so the package gates are skipped. The PostgreSQL and Redis bootstrap checks above ran.'
+          fi
+
+      - name: Set up node
+        if: steps.scaffold.outputs.present == 'true'
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+
+      # ⚠️ No `cache: yarn`, deliberately. This workflow runs on pull requests from
+      # anywhere, and a dependency cache is state one pull request writes and the next
+      # reads — the one input to a security gate that a contributor could choose.
+
+      # packageManager pins yarn 4.18.1 in every package.json; corepack is what
+      # honours it, so the runner uses the same yarn the hooks do. Node 25 stopped
+      # bundling corepack, so it comes from .github/tools, pinned by version and
+      # integrity in that package-lock.json and installed with `npm ci` outside the
+      # checkout.
+      - name: Install corepack
+        if: steps.scaffold.outputs.present == 'true'
+        run: |
+          cp .github/tools/package.json .github/tools/package-lock.json "$RUNNER_TEMP/"
+          npm ci --prefix "$RUNNER_TEMP" --ignore-scripts --no-audit --no-fund
+          mkdir -p "$RUNNER_TEMP/bin"
+          "$RUNNER_TEMP/node_modules/.bin/corepack" enable --install-directory "$RUNNER_TEMP/bin"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+
+      - name: Install dependencies
+        if: steps.scaffold.outputs.present == 'true'
+        run: yarn install --immutable
+
+      # qpanel-db-setup has not decided its toolchain yet (eslint, prettier, TypeScript), so the lint
+      # and type gates run when package.json declares them — the same reading the hooks do. Coverage and
+      # mutation always run in full here, because the PostgreSQL above is what they need.
+      - name: Which gates does this package declare
+        id: scripts
+        if: steps.scaffold.outputs.present == 'true'
+        run: |
+          # process.stdout.write, not `node -p`: -p colours a boolean when FORCE_COLOR is set, and the
+          # comparison below would then read every declared script as absent.
+          has() { node -e "process.stdout.write(String(Boolean((require('./package.json').scripts || {})['$1'])))"; }
+          {
+            echo "lint=$(has lint:check)"
+            echo "typecheck=$(has typecheck)"
+            echo "coverage=$(has test:cov)"
+            echo "mutation=$(has test:mutation)"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Gate 1 - SAST (yarn semgrep:ci)
+        if: steps.scaffold.outputs.present == 'true'
+        env:
+          SEMGREP_SEND_METRICS: 'off'
+          SEMGREP_ENABLE_VERSION_CHECK: '0'
+        run: yarn semgrep:ci
+
+      - name: Gate 2 - dependency advisories (trivy)
+        if: steps.scaffold.outputs.present == 'true'
+        run: |
+          trivy fs \
+            --db-repository ghcr.io/aquasecurity/trivy-db:2 \
+            --scanners vuln \
+            --skip-dirs node_modules \
+            --skip-dirs .stryker-tmp \
+            --skip-dirs .qodana \
+            --severity HIGH,CRITICAL \
+            --exit-code 1 \
+            --skip-version-check \
+            .
+
+      - name: Gate 3 - lint and formatting (yarn lint:check)
+        if: steps.scripts.outputs.lint == 'true'
+        run: yarn lint:check
+
+      - name: Gate 4 - types (yarn typecheck)
+        if: steps.scripts.outputs.typecheck == 'true'
+        run: yarn typecheck
+
+      - name: Gate 5 - migrations replay against PostgreSQL, coverage 100% (yarn test:cov)
+        if: steps.scripts.outputs.coverage == 'true'
+        env:
+          DATABASE_MIGRATOR_URL_TEST: postgresql://qpanel_test_migrator:${{ env.CI_MIGRATOR_PASSWORD }}@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/qpanel_test?sslmode=disable
+        run: yarn test:cov
+
+      - name: Gate 6 - mutation score 100 (yarn test:mutation)
+        if: steps.scripts.outputs.mutation == 'true'
+        env:
+          DATABASE_MIGRATOR_URL_TEST: postgresql://qpanel_test_migrator:${{ env.CI_MIGRATOR_PASSWORD }}@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/qpanel_test?sslmode=disable
+        run: yarn test:mutation
+
+      # The cluster is thrown away whatever happened above, cancelled and failed runs included.
+      # The PostgreSQL service container is the runner's to remove.
+      - name: Remove the Redis cluster
+        if: always()
+        run: |
+          if [ -n "${REDIS_CI_PREFIX:-}" ]; then
+            docker ps -aq --filter "name=${REDIS_CI_PREFIX}-" | xargs -r docker rm -f > /dev/null
+          fi
