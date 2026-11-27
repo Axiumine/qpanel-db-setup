@@ -16,8 +16,8 @@ export interface RewrapProgress {
 }
 
 interface BatchResult extends RewrapProgress {
-  /** The last id the batch looked at, `undefined` when there was nothing left to look at. */
-  last: string | undefined
+  /** The last id the batch looked at. */
+  last: string
 }
 
 /**
@@ -31,19 +31,19 @@ interface BatchResult extends RewrapProgress {
  * A row is re-wrapped, and the new wrap is opened again with the ring before the row is written, as `rewrapSecret`
  * advises: a data key wrapped wrongly is a secret lost. A row that cannot be unwrapped, or whose new wrap does not
  * open, is counted and left as it is. Only the two columns of the wrap, and `rotated_at`, are written: the ciphertext,
- * the IV and the tag of the value do not change.
+ * the IV and the tag of the value do not change. Returns `undefined` when there is nothing left to look at.
  */
 async function rewrapBatch(
   trx: Transaction<Database>,
   ring: MasterKeyRing,
   after: string | undefined,
   limit: number
-): Promise<BatchResult> {
+): Promise<BatchResult | undefined> {
   let next = trx.selectFrom('secret').select('id').where('keyVersion', '<>', ring.current).orderBy('id').limit(limit)
   if (after !== undefined) next = next.where('id', '>', after)
   const ids = (await next.execute()).map((row) => row.id)
   const last = ids.at(-1)
-  if (last === undefined) return { last, rewrapped: 0, failed: 0 }
+  if (last === undefined) return undefined
 
   const rows = await trx
     .selectFrom('secret')
@@ -93,7 +93,7 @@ export async function rewrapSecrets(
   let after: string | undefined
   for (;;) {
     const batch = await db.transaction().execute((trx) => rewrapBatch(trx, ring, after, batchSize))
-    if (batch.last === undefined) return
+    if (batch === undefined) return
     progress.rewrapped += batch.rewrapped
     progress.failed += batch.failed
     after = batch.last
