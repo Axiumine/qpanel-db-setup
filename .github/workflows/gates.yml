@@ -278,13 +278,17 @@ jobs:
           # the redirect the way a cluster client does.
           [ "$(cli SET 'qpanel_dev:{family:1}:refresh' 1)" = OK ]
           [ "$(cli GET 'qpanel_dev:{family:1}:refresh')" = 1 ]
-          # Another project's key is refused.
-          if cli GET 'other_project:key' | grep -q 'NOPERM'; then
-            echo 'ok    a key outside qpanel_dev:* is refused'
-          else
-            echo 'FAIL  a key outside qpanel_dev:* was not refused' >&2
-            exit 1
-          fi
+          # Another project's key is refused. The answer is captured first: redis-cli may exit non-zero on an
+          # error reply, and under pipefail that would fail `cli … | grep` even when the reply is NOPERM.
+          denied="$(cli GET 'other_project:key' || true)"
+          case "$denied" in
+            *NOPERM*) echo 'ok    a key outside qpanel_dev:* is refused' ;;
+            *)
+              echo 'FAIL  a key outside qpanel_dev:* was not refused' >&2
+              echo "      got: $denied" >&2
+              exit 1
+              ;;
+          esac
 
       # ---------------------------------------------------------------------------------------
       # The package gates. They need a package.json, which this repo does not have yet.
