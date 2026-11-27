@@ -1,14 +1,25 @@
-import { type Invocation, parseInvocation, USAGE } from './arguments.mts'
+import { createDatabase } from '@thedoctorweb_agency/qpanel-common/db/createDatabase'
+import type { Database } from '@thedoctorweb_agency/qpanel-common/db/schema'
+import { readMasterKeyRing } from '@thedoctorweb_agency/qpanel-common/encryption/masterKeyRing'
+import type { Kysely } from 'kysely'
+
+import { type Invocation, type MasterKeyInvocation, parseInvocation, USAGE } from './arguments.mts'
 import { createMigration } from './create.mts'
-import { assertMigratorRole, openDatabase } from './database.mts'
-import { createMigrator, MIGRATIONS_DIR, runCommand } from './migrator.mts'
-import { resolveTarget } from './target.mts'
+import { assertAppRole, assertMigratorRole, openDatabase } from './database.mts'
+import { runKeygrip } from './keygrip.mts'
+import { addVersion, mint, retire, rewrap } from './masterKey.mts'
+import { createMigrator, MIGRATIONS_DIR, type Output, runCommand } from './migrator.mts'
+import { type OpenRedis, openRedisCluster } from './redis.mts'
+import { countSecretsByKeyVersion } from './secrets.mts'
+import { resolveAppTarget, resolveTarget } from './target.mts'
 
 export interface CliContext {
   env: NodeJS.ProcessEnv
   out: (line: string) => void
   err: (line: string) => void
   migrationsDir?: string
+  /** How the `keygrip` commands reach Redis. The cluster client of `redis` unless a test hands in another. */
+  openRedis?: OpenRedis
 }
 
 /** What an error says, with the children of an AggregateError (a refused connection on every address) spelled out. */
@@ -36,52 +47,103 @@ export function redact(message: string, secrets: readonly string[]): string {
 }
 
 /**
- * The command line: returns the exit code, 0 done, 1 failed, 2 not understood. Output goes through `out`
- * and `err` and never includes the connection URL or its password.
+ * Runs `run` against the app role's connection (`DATABASE_URL`, or `DATABASE_URL_TEST` for the test database): the role
+ * the services use, data access and no DDL. The URL and its password go to `secrets` before anything can fail with them in
+ * the message, the role is checked and named, and the pool is closed whatever happens.
+ */
+async function withAppDatabase<T>(
+  test: boolean,
+  env: NodeJS.ProcessEnv,
+  io: Output,
+  secrets: string[],
+  run: (db: Kysely<Database>) => Promise<T>
+): Promise<T> {
+  const target = resolveAppTarget(test, env)
+  secrets.push(...secretsOf(target.url))
+  const db = createDatabase({ connectionString: target.url, max: 2 })
+  try {
+    io.out(`Target: ${target.label} database, as ${await assertAppRole(db)}`)
+    return await run(db)
+  } finally {
+    await db.destroy()
+  }
+}
+
+async function runMasterKey(
+  invocation: MasterKeyInvocation,
+  env: NodeJS.ProcessEnv,
+  io: Output,
+  secrets: string[]
+): Promise<void> {
+  if (invocation.action === 'mint') return mint(invocation.path, io)
+  if (invocation.action === 'add-version') return addVersion(invocation.path, io)
+  if (invocation.action === 'rewrap') {
+    const { test, path } = invocation
+    // A ring that cannot be read stops the run before it connects to anything.
+    const ring = readMasterKeyRing(path)
+    return withAppDatabase(test, env, io, secrets, (db) => rewrap(db, ring, io))
+  }
+  const { test, path, version } = invocation
+  const countOnVersion = (on: number): Promise<number> =>
+    withAppDatabase(test, env, io, secrets, async (db) => (await countSecretsByKeyVersion(db)).get(on) ?? 0)
+  return retire(path, version, countOnVersion, io)
+}
+
+async function runMigration(
+  command: 'up' | 'down' | 'status',
+  test: boolean,
+  env: NodeJS.ProcessEnv,
+  io: Output,
+  migrationsDir: string,
+  secrets: string[]
+): Promise<void> {
+  const target = resolveTarget(test, env)
+  secrets.push(...secretsOf(target.url))
+  const db = openDatabase(target.url)
+  try {
+    io.out(`Target: ${target.label} database, as ${await assertMigratorRole(db)}`)
+    await runCommand(command, createMigrator(db, migrationsDir), io)
+  } finally {
+    await db.destroy()
+  }
+}
+
+async function execute(invocation: Invocation, context: CliContext, secrets: string[]): Promise<void> {
+  const { env, out, migrationsDir = MIGRATIONS_DIR, openRedis = openRedisCluster } = context
+  if (invocation.command === 'create') {
+    out(`Created ${await createMigration(migrationsDir, invocation.name, new Date())}`)
+  } else if (invocation.command === 'master-key') {
+    await runMasterKey(invocation, env, { out }, secrets)
+  } else if (invocation.command === 'keygrip') {
+    await runKeygrip(invocation, env, { out }, openRedis, secrets)
+  } else {
+    await runMigration(invocation.command, invocation.test, env, { out }, migrationsDir, secrets)
+  }
+}
+
+/**
+ * The command line: returns the exit code, 0 done, 1 failed, 2 not understood. Output goes through `out` and `err`
+ * and never includes a connection URL, a password, a key or a token: whatever a library puts in a message, every
+ * secret the command has read by then is blanked out of it.
  */
 export async function main(argv: readonly string[], context: CliContext): Promise<number> {
-  const { env, out, err, migrationsDir = MIGRATIONS_DIR } = context
-
   let invocation: Invocation
   try {
     invocation = parseInvocation(argv)
   } catch (error) {
-    err(messageOf(error))
-    err(USAGE)
+    context.err(messageOf(error))
+    context.err(USAGE)
     return 2
   }
 
-  // `create` and a missing URL fail before any connection string exists, so their messages have nothing to redact.
-  if (invocation.command === 'create') {
-    try {
-      out(`Created ${await createMigration(migrationsDir, invocation.name, new Date())}`)
-      return 0
-    } catch (error) {
-      err(messageOf(error))
-      return 1
-    }
-  }
-
-  let target: ReturnType<typeof resolveTarget>
+  // A command registers its secrets as it reads them. One that fails before it has read any (a variable that is
+  // not set) has nothing to blank, and its message names the variable and never its value.
+  const secrets: string[] = []
   try {
-    target = resolveTarget(invocation.test, env)
-  } catch (error) {
-    err(messageOf(error))
-    return 1
-  }
-
-  const secrets = secretsOf(target.url)
-  try {
-    const db = openDatabase(target.url)
-    try {
-      out(`Target: ${target.label} database, as ${await assertMigratorRole(db)}`)
-      await runCommand(invocation.command, createMigrator(db, migrationsDir), { out })
-    } finally {
-      await db.destroy()
-    }
+    await execute(invocation, context, secrets)
     return 0
   } catch (error) {
-    err(redact(messageOf(error), secrets))
+    context.err(redact(messageOf(error), secrets))
     return 1
   }
 }

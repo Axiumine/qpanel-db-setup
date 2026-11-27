@@ -973,6 +973,57 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@redis/bloom@npm:6.4.0":
+  version: 6.4.0
+  resolution: "@redis/bloom@npm:6.4.0"
+  peerDependencies:
+    "@redis/client": ^6.4.0
+  checksum: 10c0/d081791bcf29edeff02d101933eb02920223a84671184646f2103dcfc7a787d058990bfc01603b1d86389a3a42767da1ce9ca3318dbbd5b6c2f981e18896c6cc
+  languageName: node
+  linkType: hard
+
+"@redis/client@npm:6.4.0":
+  version: 6.4.0
+  resolution: "@redis/client@npm:6.4.0"
+  peerDependencies:
+    "@node-rs/xxhash": ^1.1.0
+    "@opentelemetry/api": ">=1 <2"
+  peerDependenciesMeta:
+    "@node-rs/xxhash":
+      optional: true
+    "@opentelemetry/api":
+      optional: true
+  checksum: 10c0/339def7bf722080d41a008270e8e4e6713ad40a2b4e26fcbdeaaa45b7e38519df82caef38c86619e3c208cc8c1974d1d495e3e34236279c211d06ef92a8c17c8
+  languageName: node
+  linkType: hard
+
+"@redis/json@npm:6.4.0":
+  version: 6.4.0
+  resolution: "@redis/json@npm:6.4.0"
+  peerDependencies:
+    "@redis/client": ^6.4.0
+  checksum: 10c0/5944486068732daf528ad373576d9b941fea22dcc4acb0e30e1b465a3c1456af579308edb9fba73bf47af1d0fe19cc60e74c8ed851dbe03df48f706cc8a82753
+  languageName: node
+  linkType: hard
+
+"@redis/search@npm:6.4.0":
+  version: 6.4.0
+  resolution: "@redis/search@npm:6.4.0"
+  peerDependencies:
+    "@redis/client": ^6.4.0
+  checksum: 10c0/78f9d1cac1e996cdaaab2c13fe274141bb4995b5ba8365702820789a3356975a4e876e54dd6b15c39dc015bb0027ffeaa8ed7276bc9e54a0f6deaf9608f1031e
+  languageName: node
+  linkType: hard
+
+"@redis/time-series@npm:6.4.0":
+  version: 6.4.0
+  resolution: "@redis/time-series@npm:6.4.0"
+  peerDependencies:
+    "@redis/client": ^6.4.0
+  checksum: 10c0/12b77e275f6cde4c63f19ad10f7d03db306b0f9c2e3e7dd7ed82b5ad61763889289da8f0dc7fb68f098ef8061739edd3b0b842d020e6df40625cb8115eeaf324
+  languageName: node
+  linkType: hard
+
 "@rolldown/binding-android-arm-eabi@npm:1.3.4":
   version: 1.3.4
   resolution: "@rolldown/binding-android-arm-eabi@npm:1.3.4"
@@ -1197,6 +1248,16 @@ __metadata:
     "@stryker-mutator/core": 10.1.1
     vitest: ">=2.0.0"
   checksum: 10c0/47d7fddb6099d8c5c7857bd2b99d42853d5a2dc0d978706b228c90d5a794064901d337c0f2c19e96abed54520249675de425bb8b21af9b644bf997658214c2a0
+  languageName: node
+  linkType: hard
+
+"@thedoctorweb_agency/qpanel-common@npm:^0.1.0":
+  version: 0.1.0
+  resolution: "@thedoctorweb_agency/qpanel-common@npm:0.1.0"
+  dependencies:
+    kysely: "npm:^0.29.9"
+    pg: "npm:^8.23.1"
+  checksum: 10c0/fad5d1e308724431758735ab0fa598758d3d3038b7900b3c4af9275ee696948a66c58d0b42a3422ccfae265ff573eb65648d88db039ef349a355f32c3002b831
   languageName: node
   linkType: hard
 
@@ -3057,6 +3118,7 @@ __metadata:
     "@eslint/js": "npm:^10.0.1"
     "@stryker-mutator/core": "npm:^10.1.1"
     "@stryker-mutator/vitest-runner": "npm:^10.1.1"
+    "@thedoctorweb_agency/qpanel-common": "npm:^0.1.0"
     "@types/node": "npm:^26.6.11"
     "@types/pg": "npm:^8.23.1"
     "@vitest/coverage-v8": "npm:^5.1.2"
@@ -3067,6 +3129,7 @@ __metadata:
     kysely: "npm:^0.29.9"
     pg: "npm:^8.23.1"
     prettier: "npm:^3.10.1"
+    redis: "npm:^6"
     typescript: "npm:^6.0.3"
     typescript-eslint: "npm:^8.74.0"
     vite: "npm:^8.4.0"
@@ -3080,6 +3143,19 @@ __metadata:
   dependencies:
     side-channel: "npm:^1.1.0"
   checksum: 10c0/19ee504f0ebff72598503e38cd6d9bd7b52a8ab62ae18b1e6bee3d4db58469bd65871ef1893a881bafb0f80ef2f9ab586e1f255cf25cc8d816c0f5a704721d97
+  languageName: node
+  linkType: hard
+
+"redis@npm:^6":
+  version: 6.4.0
+  resolution: "redis@npm:6.4.0"
+  dependencies:
+    "@redis/bloom": "npm:6.4.0"
+    "@redis/client": "npm:6.4.0"
+    "@redis/json": "npm:6.4.0"
+    "@redis/search": "npm:6.4.0"
+    "@redis/time-series": "npm:6.4.0"
+  checksum: 10c0/78a32b0b38f1e9b54e6e95fa52af95beb7c5c66d184a5c4f20b7dc89214ca27fce276563202b5dfdc29f688f17e0603b3d271441236d8b3831079cf69e3c52a0
   languageName: node
   linkType: hard
 

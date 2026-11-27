@@ -24,3 +24,15 @@ export function loadEnvFile(path: PathLike, env: NodeJS.ProcessEnv = process.env
   }
   return applied
 }
+
+/**
+ * The value of a variable a command cannot run without. The message names the variable and never quotes its
+ * value, and an empty value counts as not set.
+ */
+export function requireVariable(env: NodeJS.ProcessEnv, name: string): string {
+  const value = env[name]
+  if (value === undefined || value === '') {
+    throw new Error(`${name} is not set. Put it in this repo's env file (template: env.example) or export it, then run again.`)
+  }
+  return value
+}

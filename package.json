@@ -13,6 +13,8 @@
     "migrate:down": "node src/bin.mts down",
     "migrate:status": "node src/bin.mts status",
     "migrate:create": "node src/bin.mts create",
+    "master-key": "node src/bin.mts master-key",
+    "keygrip": "node src/bin.mts keygrip",
     "lint": "eslint --fix . && prettier --write .",
     "lint:check": "eslint . && prettier --check .",
     "typecheck": "tsc -p tsconfig.json",
@@ -27,8 +29,10 @@
     "postinstall": "yarn run hooks:install"
   },
   "dependencies": {
+    "@thedoctorweb_agency/qpanel-common": "^0.1.0",
     "kysely": "^0.29.9",
-    "pg": "^8.23.1"
+    "pg": "^8.23.1",
+    "redis": "^6"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

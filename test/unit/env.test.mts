@@ -4,7 +4,7 @@ import { join } from 'node:path'
 
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
-import { loadEnvFile } from '../../src/env.mts'
+import { loadEnvFile, requireVariable } from '../../src/env.mts'
 import { findUp, requireEnv } from '../support/env.mts'
 
 let dir: string
@@ -105,5 +105,18 @@ describe('requireEnv', () => {
     vi.stubEnv('QPANEL_DB_SETUP_SET', 'value')
 
     expect(requireEnv('QPANEL_DB_SETUP_SET')).toBe('value')
+  })
+})
+
+describe('requireVariable', () => {
+  it('is the value of a variable that is set', () => {
+    expect(requireVariable({ ALPHA: 'one' }, 'ALPHA')).toBe('one')
+  })
+
+  it('names a variable that is missing or empty, in the same words every time, and never quotes a value', () => {
+    const message = "BETA is not set. Put it in this repo's env file (template: env.example) or export it, then run again."
+
+    expect(() => requireVariable({ ALPHA: 'one' }, 'BETA')).toThrow(new Error(message))
+    expect(() => requireVariable({ BETA: '' }, 'BETA')).toThrow(new Error(message))
   })
 })

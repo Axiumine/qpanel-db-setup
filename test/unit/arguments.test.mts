@@ -41,16 +41,179 @@ describe('parseInvocation', () => {
     expect(() => parseInvocation(['up', '--force'])).toThrow(/--force/)
   })
 
-  it('has a usage text that lists every command and the option, one per line', () => {
+  it('refuses --path on the migration commands and on create', () => {
+    expect(() => parseInvocation(['up', '--path', 'key.json'])).toThrow('"up" does not take --path.')
+    expect(() => parseInvocation(['status', '--path', 'key.json'])).toThrow('"status" does not take --path.')
+    expect(() => parseInvocation(['create', 'name', '--path', 'key.json'])).toThrow('"create" does not take --path.')
+  })
+
+  it('has a usage text that lists every command and the options, one per line', () => {
     expect(USAGE.split('\n')).toEqual([
-      'Usage: node src/bin.mts <command> [--test]',
+      'Usage: node src/bin.mts <command> [options]',
       '',
-      '  up              apply every pending migration',
-      '  down            revert the last applied migration',
-      '  status          list every migration and whether it is applied',
-      '  create <name>   write a new, empty migration file',
+      '  up                          apply every pending migration',
+      '  down                        revert the last applied migration',
+      '  status                      list every migration and whether it is applied',
+      '  create <name>               write a new, empty migration file',
       '',
-      '  --test          target the test database (DATABASE_MIGRATOR_URL_TEST) instead of DATABASE_MIGRATOR_URL'
+      '  master-key mint             create a master key file: one key, version 1',
+      '  master-key add-version      add a key version and make it current (rotation, step 1)',
+      '  master-key rewrap           re-wrap every secret that is not on the current version (step 2)',
+      '  master-key retire <version> drop a key version no secret uses any more (step 3)',
+      '',
+      '  keygrip seed                create the cookie-signing key set in Redis, once, at the first deploy',
+      '  keygrip rotate              mint a new signing key and make it the one that signs',
+      '  keygrip retire <id>         drop one signing key, e.g. k1',
+      '',
+      '  --path <file>               the master key file (every master-key command)',
+      '  --test                      target the test database: DATABASE_MIGRATOR_URL_TEST for up, down and status,',
+      '                              DATABASE_URL_TEST for master-key rewrap and retire',
+      '                              (without it: DATABASE_MIGRATOR_URL, and DATABASE_URL for those two)'
     ])
+  })
+})
+
+describe('parseInvocation, master-key', () => {
+  it.each(['mint', 'add-version'] as const)('reads master-key %s with its file', (action) => {
+    expect(parseInvocation(['master-key', action, '--path', '/etc/qpanel/key.json'])).toEqual({
+      command: 'master-key',
+      action,
+      path: '/etc/qpanel/key.json'
+    })
+    expect(parseInvocation(['--path=/etc/qpanel/key.json', 'master-key', action])).toEqual({
+      command: 'master-key',
+      action,
+      path: '/etc/qpanel/key.json'
+    })
+  })
+
+  it('reads master-key rewrap, against the main database by default', () => {
+    expect(parseInvocation(['master-key', 'rewrap', '--path', 'key.json'])).toEqual({
+      command: 'master-key',
+      action: 'rewrap',
+      path: 'key.json',
+      test: false
+    })
+    expect(parseInvocation(['master-key', 'rewrap', '--test', '--path', 'key.json'])).toEqual({
+      command: 'master-key',
+      action: 'rewrap',
+      path: 'key.json',
+      test: true
+    })
+  })
+
+  it('reads master-key retire with its version as a number', () => {
+    expect(parseInvocation(['master-key', 'retire', '12', '--path', 'key.json'])).toEqual({
+      command: 'master-key',
+      action: 'retire',
+      path: 'key.json',
+      test: false,
+      version: 12
+    })
+    expect(parseInvocation(['master-key', 'retire', '1', '--test', '--path', 'key.json'])).toEqual({
+      command: 'master-key',
+      action: 'retire',
+      path: 'key.json',
+      test: true,
+      version: 1
+    })
+  })
+
+  it('refuses a missing or unknown action', () => {
+    expect(() => parseInvocation(['master-key', '--path', 'key.json'])).toThrow(
+      '"master-key" needs an action: mint, add-version, rewrap or retire.'
+    )
+    expect(() => parseInvocation(['master-key', 'burn', '--path', 'key.json'])).toThrow('Unknown master-key action "burn".')
+  })
+
+  it.each(['mint', 'add-version', 'rewrap', 'retire'])(
+    'refuses master-key %s without a file, or with an empty one',
+    (action) => {
+      const operands = action === 'retire' ? ['1'] : []
+
+      expect(() => parseInvocation(['master-key', action, ...operands])).toThrow(
+        `"master-key ${action}" needs --path <file>, the master key file.`
+      )
+      expect(() => parseInvocation(['master-key', action, ...operands, '--path', ''])).toThrow(
+        `"master-key ${action}" needs --path <file>, the master key file.`
+      )
+    }
+  )
+
+  it('refuses --path without a value', () => {
+    expect(() => parseInvocation(['master-key', 'mint', '--path'])).toThrow(/--path/)
+  })
+
+  it.each(['mint', 'add-version', 'rewrap'])('refuses an argument after master-key %s', (action) => {
+    expect(() => parseInvocation(['master-key', action, 'extra', 'words', '--path', 'key.json'])).toThrow(
+      `"master-key ${action}" takes no argument, got "extra words".`
+    )
+  })
+
+  it.each(['mint', 'add-version'])('refuses --test on master-key %s, which touches no database', (action) => {
+    expect(() => parseInvocation(['master-key', action, '--test', '--path', 'key.json'])).toThrow(
+      `"master-key ${action}" touches no database, so --test makes no sense.`
+    )
+  })
+
+  it('refuses master-key retire without a version, and with two', () => {
+    expect(() => parseInvocation(['master-key', 'retire', '--path', 'key.json'])).toThrow(
+      '"master-key retire" takes exactly one key version, e.g. retire 1.'
+    )
+    expect(() => parseInvocation(['master-key', 'retire', '1', '2', '--path', 'key.json'])).toThrow(
+      '"master-key retire" takes exactly one key version, e.g. retire 1.'
+    )
+  })
+
+  it.each(['0', '01', '1.5', '1e3', 'two', '', ' 1', '99999999999999999999'])('refuses %j as a key version', (version) => {
+    expect(() => parseInvocation(['master-key', 'retire', version, '--path', 'key.json'])).toThrow(
+      `"${version}" is not a key version: use a positive whole number, e.g. 1.`
+    )
+  })
+})
+
+describe('parseInvocation, a negative version', () => {
+  it('is read as an option, and refused as one', () => {
+    expect(() => parseInvocation(['master-key', 'retire', '-1', '--path', 'key.json'])).toThrow(/Unknown option '-1'/)
+  })
+})
+
+describe('parseInvocation, keygrip', () => {
+  it.each(['seed', 'rotate'] as const)('reads keygrip %s', (action) => {
+    expect(parseInvocation(['keygrip', action])).toEqual({ command: 'keygrip', action })
+  })
+
+  it('reads keygrip retire with its id', () => {
+    expect(parseInvocation(['keygrip', 'retire', 'k3'])).toEqual({ command: 'keygrip', action: 'retire', id: 'k3' })
+  })
+
+  it('refuses a missing or unknown action', () => {
+    expect(() => parseInvocation(['keygrip'])).toThrow('"keygrip" needs an action: seed, rotate or retire.')
+    expect(() => parseInvocation(['keygrip', 'burn'])).toThrow('Unknown keygrip action "burn".')
+  })
+
+  it.each(['seed', 'rotate'])('refuses an argument after keygrip %s', (action) => {
+    expect(() => parseInvocation(['keygrip', action, 'k1'])).toThrow(`"keygrip ${action}" takes no argument, got "k1".`)
+  })
+
+  it('refuses keygrip retire without an id, with an empty one, and with two', () => {
+    for (const operands of [[], [''], ['k1', 'k2']]) {
+      expect(() => parseInvocation(['keygrip', 'retire', ...operands])).toThrow(
+        '"keygrip retire" takes exactly one key id, e.g. retire k1.'
+      )
+    }
+  })
+
+  it.each(['seed', 'rotate', 'retire'])(
+    'refuses --test on keygrip %s, which works on the namespace REDIS_KEY names',
+    (action) => {
+      expect(() => parseInvocation(['keygrip', action, '--test'])).toThrow(
+        `"keygrip ${action}" works on the Redis namespace REDIS_KEY names, so --test makes no sense.`
+      )
+    }
+  )
+
+  it.each(['seed', 'rotate', 'retire'])('refuses --path on keygrip %s', (action) => {
+    expect(() => parseInvocation(['keygrip', action, '--path', 'key.json'])).toThrow(`"keygrip ${action}" does not take --path.`)
   })
 })

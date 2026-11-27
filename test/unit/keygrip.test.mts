@@ -1,0 +1,323 @@
+import { randomBytes } from 'node:crypto'
+
+import { type KeygripRecord, readKeygrip } from '@thedoctorweb_agency/qpanel-common/session/keygrip'
+import { createKeyspace } from '@thedoctorweb_agency/qpanel-common/session/keyspace'
+import { describe, expect, it } from 'vitest'
+
+import type { KeygripInvocation } from '../../src/arguments.mts'
+import { runKeygrip } from '../../src/keygrip.mts'
+import { openRedisCluster, type RedisConfig, redisConfigFromEnv } from '../../src/redis.mts'
+import { FakeRedis } from '../support/fakeRedis.mts'
+
+const PREFIX = 'qpanel_dev:test:unit-run:'
+const PASSWORD = 'redis-password-that-must-stay-secret'
+
+function setup(overrides: Record<string, string | undefined> = {}) {
+  const kek = randomBytes(32)
+  const env: NodeJS.ProcessEnv = {
+    REDIS_IS_CLUSTER: '1',
+    REDIS_DB1_HOST: 'db1.test',
+    REDIS_DB1_PORT: '6379',
+    REDIS_DB2_HOST: 'db2.test',
+    REDIS_DB2_PORT: '6380',
+    REDIS_DB3_HOST: 'db3.test',
+    REDIS_DB3_PORT: '6381',
+    REDIS_USERNAME: 'qpanel_dev',
+    REDIS_PASSWORD: PASSWORD,
+    REDIS_KEY: PREFIX,
+    KEYGRIP_KEK: kek.toString('base64'),
+    ...overrides
+  }
+  const redis = new FakeRedis()
+  const opened: RedisConfig[] = []
+  const out: string[] = []
+  const secrets: string[] = []
+  const run = (invocation: KeygripInvocation, withEnv: NodeJS.ProcessEnv = env) =>
+    runKeygrip(
+      invocation,
+      withEnv,
+      {
+        out: (line) => {
+          out.push(line)
+        }
+      },
+      (config) => {
+        opened.push(config)
+        return Promise.resolve(redis)
+      },
+      secrets
+    )
+  const read = (withKek: Buffer = kek): Promise<KeygripRecord> => readKeygrip(redis, createKeyspace(PREFIX), withKek)
+  return { env, kek, redis, opened, out, secrets, run, read }
+}
+
+const seed: KeygripInvocation = { command: 'keygrip', action: 'seed' }
+const rotate: KeygripInvocation = { command: 'keygrip', action: 'rotate' }
+const retire = (id: string): KeygripInvocation => ({ command: 'keygrip', action: 'retire', id })
+const RESTART = 'Restart every service so that it reads the new key set.'
+
+describe('redisConfigFromEnv', () => {
+  const env: NodeJS.ProcessEnv = {
+    REDIS_IS_CLUSTER: '1',
+    REDIS_DB1_HOST: 'db1.test',
+    REDIS_DB1_PORT: '6379',
+    REDIS_DB2_HOST: 'db2.test',
+    REDIS_DB2_PORT: '6380',
+    REDIS_DB3_HOST: 'db3.test',
+    REDIS_DB3_PORT: '6381',
+    REDIS_USERNAME: 'qpanel_dev',
+    REDIS_PASSWORD: PASSWORD
+  }
+
+  it('describes the three root nodes and the user, from the variables koa-utils reads', () => {
+    expect(redisConfigFromEnv(env)).toEqual({
+      rootNodes: ['redis://db1.test:6379', 'redis://db2.test:6380', 'redis://db3.test:6381'],
+      username: 'qpanel_dev',
+      password: PASSWORD
+    })
+  })
+
+  it.each([undefined, '', '0', 'true', '2'])('refuses REDIS_IS_CLUSTER=%j: qPanel talks to a cluster only', (value) => {
+    const message = 'REDIS_IS_CLUSTER is not 1: qPanel talks to a Redis cluster only.'
+
+    expect(() => redisConfigFromEnv({ ...env, REDIS_IS_CLUSTER: value })).toThrow(new Error(message))
+  })
+
+  it.each([
+    'REDIS_DB1_HOST',
+    'REDIS_DB1_PORT',
+    'REDIS_DB2_HOST',
+    'REDIS_DB2_PORT',
+    'REDIS_DB3_HOST',
+    'REDIS_DB3_PORT',
+    'REDIS_USERNAME',
+    'REDIS_PASSWORD'
+  ])('names %s when it is missing or empty, and quotes no value', (name) => {
+    const message = `${name} is not set. Put it in this repo's env file (template: env.example) or export it, then run again.`
+
+    expect(() => redisConfigFromEnv({ ...env, [name]: undefined })).toThrow(new Error(message))
+    expect(() => redisConfigFromEnv({ ...env, [name]: '' })).toThrow(new Error(message))
+  })
+})
+
+describe('openRedisCluster', () => {
+  it('rejects at once when no root node answers, and the message has neither the user nor the password', async () => {
+    const config: RedisConfig = {
+      rootNodes: ['redis://127.0.0.1:1', 'redis://127.0.0.1:2', 'redis://127.0.0.1:3'],
+      username: 'qpanel_dev',
+      password: PASSWORD
+    }
+
+    const error: unknown = await openRedisCluster(config).then(
+      () => undefined,
+      (caught: unknown) => caught
+    )
+
+    expect(error).toBeInstanceOf(Error)
+    expect((error as Error).message).toMatch(/ECONNREFUSED/)
+    expect((error as Error).message).not.toContain(PASSWORD)
+  })
+})
+
+describe('keygrip seed', () => {
+  it('writes version 1 with one key, k1, wrapped under the KEK, and reports the version and the fingerprint', async () => {
+    const { run, read, out, redis, opened, env } = setup()
+
+    await run(seed)
+
+    const record = await read()
+    expect(record.version).toBe(1)
+    expect(record.keys.map((key) => key.id)).toEqual(['k1'])
+    expect(out).toEqual([`Target: Redis namespace ${PREFIX}`, `Seeded the key set: version 1, fingerprint ${record.fp}.`])
+    expect(opened).toEqual([
+      {
+        rootNodes: ['redis://db1.test:6379', 'redis://db2.test:6380', 'redis://db3.test:6381'],
+        username: 'qpanel_dev',
+        password: env.REDIS_PASSWORD
+      }
+    ])
+    expect([...redis.hashes.keys()]).toEqual([`${PREFIX}keygrip`])
+    expect(redis.closed).toBe(1)
+  })
+
+  it('prints no key material, and no secret it was given', async () => {
+    const { run, read, out, kek } = setup()
+
+    await run(seed)
+
+    const [key] = (await read()).keys
+    const text = out.join('\n')
+    expect(text).not.toContain(key?.material ?? '')
+    expect(text).not.toContain(PASSWORD)
+    expect(text).not.toContain(kek.toString('base64'))
+  })
+
+  it('registers the KEK and the Redis password as secrets to blank out of any message', async () => {
+    const { run, secrets, kek } = setup()
+
+    await run(seed)
+
+    expect(secrets).toEqual([kek.toString('base64'), PASSWORD])
+  })
+
+  it('refuses when a record exists, writes nothing and still lets go of Redis', async () => {
+    const { run, redis } = setup()
+    await run(seed)
+    const before = structuredClone(Object.fromEntries(redis.hashes))
+
+    await expect(run(seed)).rejects.toMatchObject({ name: 'KeygripError', code: 'KEYGRIP_RECORD_EXISTS' })
+
+    expect(Object.fromEntries(redis.hashes)).toEqual(before)
+    expect(redis.closed).toBe(2)
+  })
+})
+
+describe('keygrip rotate', () => {
+  it('mints a new signer, goes to version 2, and says that the services must restart', async () => {
+    const { run, read, out } = setup()
+    await run(seed)
+    out.length = 0
+
+    await run(rotate)
+
+    const record = await read()
+    expect(record.version).toBe(2)
+    expect(record.keys.map((key) => key.id)).toEqual(['k2', 'k1'])
+    expect(out).toEqual([
+      `Target: Redis namespace ${PREFIX}`,
+      `Rotated the key set: version 2, fingerprint ${record.fp}.`,
+      RESTART
+    ])
+  })
+
+  it('refuses when nothing was seeded, and still lets go of Redis', async () => {
+    const { run, redis } = setup()
+
+    await expect(run(rotate)).rejects.toMatchObject({ name: 'KeygripError', code: 'KEYGRIP_RECORD_MISSING' })
+
+    expect(redis.hashes.size).toBe(0)
+    expect(redis.closed).toBe(1)
+  })
+
+  it('refuses a KEK that is not the one the record was wrapped under, and leaves the record as it is', async () => {
+    const { run, redis, env } = setup()
+    await run(seed)
+    const before = structuredClone(Object.fromEntries(redis.hashes))
+
+    await expect(run(rotate, { ...env, KEYGRIP_KEK: randomBytes(32).toString('base64') })).rejects.toMatchObject({
+      code: 'KEYGRIP_KEK_MISMATCH'
+    })
+
+    expect(Object.fromEntries(redis.hashes)).toEqual(before)
+  })
+})
+
+describe('keygrip retire', () => {
+  it('drops the named key, goes to the next version, and says that the services must restart', async () => {
+    const { run, read, out } = setup()
+    await run(seed)
+    await run(rotate)
+    out.length = 0
+
+    await run(retire('k1'))
+
+    const record = await read()
+    expect(record.version).toBe(3)
+    expect(record.keys.map((key) => key.id)).toEqual(['k2'])
+    expect(out).toEqual([`Target: Redis namespace ${PREFIX}`, `Retired key k1: version 3, fingerprint ${record.fp}.`, RESTART])
+  })
+
+  it('refuses the key that signs, and a key that is not there, and changes nothing', async () => {
+    const { run, redis } = setup()
+    await run(seed)
+    await run(rotate)
+    const before = structuredClone(Object.fromEntries(redis.hashes))
+
+    await expect(run(retire('k2'))).rejects.toMatchObject({ code: 'KEYGRIP_RETIRE_CURRENT' })
+    await expect(run(retire('k9'))).rejects.toMatchObject({ code: 'KEYGRIP_RETIRE_UNKNOWN' })
+
+    expect(Object.fromEntries(redis.hashes)).toEqual(before)
+    expect(redis.closed).toBe(4)
+  })
+})
+
+describe('keygrip, before it connects', () => {
+  it('names REDIS_KEY when it is missing, before it has read any secret', async () => {
+    const { run, secrets, opened } = setup({ REDIS_KEY: undefined })
+
+    await expect(run(seed)).rejects.toThrow(
+      new Error("REDIS_KEY is not set. Put it in this repo's env file (template: env.example) or export it, then run again.")
+    )
+
+    expect(secrets).toEqual([])
+    expect(opened).toEqual([])
+  })
+
+  it.each(['qpanel_prod:staging:', 'qpanel_dev', 'other:', 'qpanel_test:'])(
+    'refuses REDIS_KEY %j with a message that does not quote it',
+    async (key) => {
+      const { run, opened } = setup({ REDIS_KEY: key })
+
+      await expect(run(seed)).rejects.toMatchObject({
+        name: 'SessionInputError',
+        message: 'REDIS_KEY must be qpanel_<dev|staging|prod>: with its trailing colon, and only test: segments after it'
+      })
+
+      expect(opened).toEqual([])
+    }
+  )
+
+  it('names KEYGRIP_KEK when it is missing, before it has read any secret', async () => {
+    const { run, secrets, opened } = setup({ KEYGRIP_KEK: undefined })
+
+    await expect(run(seed)).rejects.toThrow(
+      new Error("KEYGRIP_KEK is not set. Put it in this repo's env file (template: env.example) or export it, then run again.")
+    )
+
+    expect(secrets).toEqual([])
+    expect(opened).toEqual([])
+  })
+
+  it('refuses a KEK that is not 32 bytes of base64, registers it as a secret, and does not quote it', async () => {
+    const { run, secrets, opened } = setup({ KEYGRIP_KEK: 'c2hvcnQ=' })
+
+    await expect(run(seed)).rejects.toMatchObject({ code: 'KEYGRIP_KEK_MISMATCH' })
+
+    expect(secrets).toEqual(['c2hvcnQ='])
+    expect(opened).toEqual([])
+  })
+
+  it('refuses a Redis that is not described, after registering the KEK but before connecting', async () => {
+    const { run, kek, secrets, opened } = setup({ REDIS_USERNAME: undefined })
+
+    await expect(run(seed)).rejects.toThrow(
+      new Error(
+        "REDIS_USERNAME is not set. Put it in this repo's env file (template: env.example) or export it, then run again."
+      )
+    )
+
+    expect(secrets).toEqual([kek.toString('base64')])
+    expect(opened).toEqual([])
+  })
+
+  it('has nothing to let go of when the connection fails', async () => {
+    const { env } = setup()
+    const out: string[] = []
+
+    await expect(
+      runKeygrip(
+        seed,
+        env,
+        {
+          out: (line) => {
+            out.push(line)
+          }
+        },
+        () => Promise.reject(new Error('connect ECONNREFUSED')),
+        []
+      )
+    ).rejects.toThrow('connect ECONNREFUSED')
+
+    expect(out).toEqual([`Target: Redis namespace ${PREFIX}`])
+  })
+})
