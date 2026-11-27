@@ -32,9 +32,11 @@ export default {
    * `node_modules`, `.git`, `/reports`, `*.tsbuildinfo`, `/stryker.log` and `.stryker-tmp`, and
    * `ignorePatterns` itself defaults to empty. `.qodana/` runs to tens of megabytes, and the env file holds
    * the credentials of the test database: keeping it out of the sandbox keeps it out of one more place.
-   * The tests find it again by walking up from the sandbox to this repo (test/support/env.mts).
+   * The tests find it again by walking up from the sandbox to this repo (test/support/env.mts). `dist` is
+   * `yarn build`'s output, a copy of the sources as they were when it last ran: the package test rebuilds it
+   * in the sandbox before it packs anything, so a stale one would only be noise.
    */
-  ignorePatterns: ['.qodana', 'coverage', '.env', '.env.*'],
+  ignorePatterns: ['.qodana', 'coverage', 'dist', '.env', '.env.*'],
   mutate: [
     'src/**/*.mts',
     'migrations/**/*.mts',

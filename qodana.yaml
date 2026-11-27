@@ -18,10 +18,12 @@ profile:
 image: jetbrains/qodana-js:2026.2
 
 # ── SCA: third-party license audit (Ultimate Plus) ────────────────────────────
-# Scans npm/Yarn deps and surfaces license conflicts as problems. qpanel-db-setup is private and carries no
-# `license` field, which Qodana reads as PROPRIETARY-LICENSE; `keys` is that project license and `allowed`
-# the dependency licenses accepted against it. A key that matches no project makes the rule silently do
-# nothing, so keep the key and the package.json in step.
+# Scans npm/Yarn deps and surfaces license conflicts as problems. `keys` is THIS project's license and `allowed`
+# the dependency licenses accepted against it.
+#
+# ⚠️ The package is `"license": "AGPL-3.0-or-later"` (ADR-018, ADR-022, `LICENSE`), as qpanel-common. `keys` must carry the
+# key Qodana derives from `package.json`, and a key that matches no project makes the rule silently do nothing: the audit
+# looks green while checking nothing. If the license ever changes, change `package.json` and this key in the same commit.
 #
 # MPL-2.0 covers lightningcss, which arrives only as `vitest -> vite -> lightningcss`. It is a build/test-
 # time devDependency: never imported by the sources, never present outside node_modules. MPL is per-file
@@ -29,11 +31,12 @@ image: jetbrains/qodana-js:2026.2
 #
 # AGPL-3.0-or-later covers @thedoctorweb_agency/qpanel-common, the workspace's own shared library, which declares that licence
 # from 0.1.0 on (its package.json and LICENSE). The same accommodation the blueprint makes for @axiumine/koa-utils: it
-# is for that licence only, not a general licence for copyleft dependencies. qpanel-db-setup is private and never distributed.
+# is for that licence only, not a general licence for copyleft dependencies. It is also this package's own licence, so it needs
+# no accommodation beyond the key.
 raiseLicenseProblems: true
 licenseRules:
-  - keys: ['PROPRIETARY-LICENSE']
-    allowed: ['PROPRIETARY-LICENSE', 'MPL-2.0', 'AGPL-3.0-or-later']
+  - keys: ['AGPL-3.0-or-later']
+    allowed: ['AGPL-3.0-or-later', 'MPL-2.0']
 
 # Vulnerable-dependency check (SCA) and taint/SAST run automatically as part of
 # the recommended profile on the Ultimate linter — no extra key required.
@@ -76,15 +79,17 @@ failureConditions:
 # Generated output is not our code, and it is the one place a scan finds hundreds of problems we cannot fix.
 # `coverage/` is vitest's report (HTML plus istanbul's prettify.js and sorter.js: 286 HIGH problems on the
 # first run, all RegExpRedundantEscape and JSDuplicatedDeclaration in those two scripts), `reports/` is
-# Stryker's, `.stryker-tmp/` its sandbox. All three are gitignored, written by the gates this scan follows,
-# and rewritten on every run. `All` is scoped to those paths only: the coverage THRESHOLD is read from
-# coverage/lcov.info through --coverage-dir, which an exclusion does not touch.
+# Stryker's, `.stryker-tmp/` its sandbox, `dist/` the compiled copy of src/ and migrations/ that `yarn build` writes
+# (the package test runs it). All four are gitignored, written by the gates this scan follows, and rewritten on every
+# run. `All` is scoped to those paths only: the coverage THRESHOLD is read from coverage/lcov.info through
+# --coverage-dir, which an exclusion does not touch.
 exclude:
   - name: All
     paths:
       - coverage
       - reports
       - .stryker-tmp
+      - dist
   - name: HardcodedPasswords
     paths:
       - semgrep/vendor

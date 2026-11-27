@@ -8,8 +8,9 @@ import tseslint from 'typescript-eslint'
 export default defineConfig(
   // Tool output, not sources. `.stryker-tmp` is the sandbox Stryker copies the repo into and only removes on a
   // clean exit, so an interrupted run leaves a second copy of every file behind; `.qodana` is its SARIF and
-  // report. The vendored semgrep rules are YAML, so nothing here reads them anyway.
-  { ignores: ['coverage/**', 'reports/**', '.stryker-tmp/**', '.qodana/**', 'node_modules/**'] },
+  // report. `dist` is what `yarn build` compiles from the sources below: generated, never edited. The vendored
+  // semgrep rules are YAML, so nothing here reads them anyway.
+  { ignores: ['coverage/**', 'reports/**', '.stryker-tmp/**', '.qodana/**', 'node_modules/**', 'dist/**'] },
 
   // Every .mts file: the sources, the migrations, the tests and the vitest configs, type-checked with the one
   // tsconfig.json. Prettier alone owns formatting (eslint-config-prettier is last in this file).

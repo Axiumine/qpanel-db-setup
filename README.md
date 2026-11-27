@@ -1,7 +1,8 @@
 # qpanel-db-setup
 
 qPanel's PostgreSQL schema and the runner that applies it, plus the commands that mint and rotate the master key and seed the
-cookie-signing key set. Three things live here:
+cookie-signing key set. Published as the private npm package `@thedoctorweb_agency/qpanel-db-setup` (ADR-022), so that a
+service's CI can build the real schema: see [Use from a service's CI](#use-from-a-services-ci). Three things live here:
 
 - **`sql/bootstrap.sql`** and **`redis/bootstrap-acl.sh`**: the one-time setup of an environment's database, roles and Redis ACL
   user, run by a superuser. Guides: [`docs/postgres.md`](./docs/postgres.md), [`docs/redis.md`](./docs/redis.md).
@@ -10,8 +11,9 @@ cookie-signing key set. Three things live here:
 - **`master-key` and `keygrip` commands** (`src/masterKey*.mts`, `src/secrets.mts`, `src/keygrip.mts`): the key ceremonies of an
   environment, built on the published `@thedoctorweb_agency/qpanel-common`. See [Master key and Keygrip](#master-key-and-keygrip).
 
-Not a service and not a library: nothing listens on a port and nothing imports this package. Read the workspace
-[`../../CLAUDE.md`](../../CLAUDE.md) first, then [`CLAUDE.md`](./CLAUDE.md) here for the traps of this repo.
+Not a service and not a library: nothing listens on a port and no code imports this package. It is a tool, installed for its bin
+(`qpanel-db-setup`) and for the files it carries. Read the workspace [`../../CLAUDE.md`](../../CLAUDE.md) first, then
+[`CLAUDE.md`](./CLAUDE.md) here for the traps of this repo.
 
 ## Run the migrations
 
@@ -27,10 +29,60 @@ yarn migrate:down         # revert the last applied migration
 yarn migrate:create add-client-index    # a new migration file, ready to fill in
 ```
 
-`--test` on `up`, `down` or `status` targets `qpanel_test` through `DATABASE_MIGRATOR_URL_TEST` instead.
+`--test` on `up`, `down` or `status` targets `qpanel_test` through `DATABASE_MIGRATOR_URL_TEST` instead. The installed package's bin spells
+the same commands `qpanel-db-setup migrate up|down|status [--test]`, and a checkout takes that spelling too.
 
 The runner connects only as a role named `*_migrator` and stops before doing anything otherwise. It never prints a connection
 URL or a password. The bookkeeping tables are `qpanel.kysely_migration` and `qpanel.kysely_migration_lock`.
+
+## Use from a service's CI
+
+A service's integration tests need the `qpanel` schema in a throwaway PostgreSQL 18.7 container. The runners hold a read-only npm
+token for the `@thedoctorweb_agency` scope and no GitHub credential for another repo, so the service installs this package
+instead of cloning it, and builds the same schema the repo's own CI and production build: `sql/bootstrap.sql`, then every
+migration. No hand copy of a table.
+
+1. **A dev dependency** of the service: `"@thedoctorweb_agency/qpanel-db-setup": "^0.1.0"`. It pulls in
+   `@thedoctorweb_agency/qpanel-common`, which a service has anyway. A new migration reaches a service's CI only after a release of
+   this package and a range bump, like `qpanel-common`.
+2. **The job** has a PostgreSQL 18.7 `services:` container and throwaway passwords (the superuser's, the migrator's, the app's), then,
+   after `yarn install --immutable`:
+
+   ```yaml
+   - name: Bootstrap PostgreSQL (sql/bootstrap.sql -v env=test)
+     run: >-
+       docker exec -i ${{ job.services.postgres.id }}
+       psql -U postgres -v ON_ERROR_STOP=1 -v env=test
+       -v migrator_password="$CI_MIGRATOR_PASSWORD" -v app_password="$CI_APP_PASSWORD"
+       -f - < node_modules/@thedoctorweb_agency/qpanel-db-setup/sql/bootstrap.sql
+
+   - name: Point the service at the throwaway PostgreSQL
+     env:
+       PG_PORT: ${{ job.services.postgres.ports['5432'] }}
+     run: |
+       {
+         echo "DATABASE_MIGRATOR_URL_TEST=postgresql://qpanel_test_migrator:${CI_MIGRATOR_PASSWORD}@127.0.0.1:${PG_PORT}/qpanel_test?sslmode=disable"
+         echo "DATABASE_URL_TEST=postgresql://qpanel_test_app:${CI_APP_PASSWORD}@127.0.0.1:${PG_PORT}/qpanel_test?sslmode=disable"
+       } >> "$GITHUB_ENV"
+
+   - name: Apply the migrations
+     run: yarn qpanel-db-setup migrate up --test
+   ```
+
+   `bootstrap.sql` runs as the container's superuser, the one place a superuser is used, and is idempotent (a second run creates
+   nothing). It goes through `docker exec` and `-f -` because the runner hosts may lack `psql`; with one, the same file is the
+   `-f node_modules/@thedoctorweb_agency/qpanel-db-setup/sql/bootstrap.sql` of a plain `psql -h 127.0.0.1 -p <port> -U postgres`.
+   The migrations run as `qpanel_test_migrator` through `DATABASE_MIGRATOR_URL_TEST`; the service and its tests use
+   `DATABASE_URL_TEST`, the app role, which has no DDL. `migrate status --test` lists what is applied.
+3. **Nothing else is needed**: the compiled migrations are inside the package and the bin finds them there, not under the
+   service's working directory. `redis/bootstrap-acl.sh` is in the package too (`node_modules/@thedoctorweb_agency/qpanel-db-setup/redis/`),
+   for a job that builds its Redis ACL user the same way.
+
+The package ships compiled JavaScript (`dist/src`, `dist/migrations`) because Node refuses to strip types from a file under
+`node_modules`; `yarn build` (`tsc -p tsconfig.build.json`) makes it and `prepack` runs it, so a tarball cannot go out without it.
+`test/integration/package.test.mts` packs the real tarball, extracts it under a `node_modules` folder and runs the installed bin
+against `qpanel_test`, as a service does. Releasing is `qpanel-common`'s procedure (parent `CLAUDE.md`, §Package registry): bump,
+changelog, tag, `~/.local/bin/qpanel-release .`.
 
 ## What the migrations create
 
@@ -173,7 +225,9 @@ yarn test:cov        # 100% statements, branches, functions and lines, plus the 
 `DATABASE_URL_TEST` from the workspace `.env.shared`): it reverts and replays every migration, then proves each constraint,
 foreign-key rule, trigger and privilege with a statement that must succeed or fail, and runs `master-key rewrap` and `retire`
 over secrets that `qpanel-common` encrypted under rings of random keys made by the test. Never point those variables at another
-database. The Keygrip tests (`test/integration/keygrip.test.mts`) also need the Redis variables of the workspace's shared env
+database. `test/integration/package.test.mts` runs `npm pack` (which builds `dist/`), installs the tarball under a `node_modules` folder and
+runs the installed bin's `migrate status|up|down` against `qpanel_test`, then compares the schema it left with the committed snapshot; it
+needs `npm`, `yarn` and `tar` on the PATH. The Keygrip tests (`test/integration/keygrip.test.mts`) also need the Redis variables of the workspace's shared env
 layer, as `qpanel_dev`: `test/support/redis.mts` refuses any other user, works under `qpanel_dev:test:<run id>:` and deletes only
 the keys it saw (the ACL has no `SCAN`). `yarn test:mutation` (Stryker, break at 100) is run by `pre-push` and CI, never by hand.
 

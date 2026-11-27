@@ -1261,6 +1261,34 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@thedoctorweb_agency/qpanel-db-setup@workspace:.":
+  version: 0.0.0-use.local
+  resolution: "@thedoctorweb_agency/qpanel-db-setup@workspace:."
+  dependencies:
+    "@eslint/js": "npm:^10.0.1"
+    "@stryker-mutator/core": "npm:^10.1.1"
+    "@stryker-mutator/vitest-runner": "npm:^10.1.1"
+    "@thedoctorweb_agency/qpanel-common": "npm:^0.1.0"
+    "@types/node": "npm:^26.6.11"
+    "@types/pg": "npm:^8.23.1"
+    "@vitest/coverage-v8": "npm:^5.1.2"
+    eslint: "npm:^10.15.0"
+    eslint-config-prettier: "npm:^10.1.9"
+    eslint-plugin-simple-import-sort: "npm:^14.0.0"
+    globals: "npm:^17.14.0"
+    kysely: "npm:^0.29.9"
+    pg: "npm:^8.23.1"
+    prettier: "npm:^3.10.1"
+    redis: "npm:^6"
+    typescript: "npm:^6.0.3"
+    typescript-eslint: "npm:^8.74.0"
+    vite: "npm:^8.4.0"
+    vitest: "npm:^5.1.2"
+  bin:
+    qpanel-db-setup: ./dist/src/bin.mjs
+  languageName: unknown
+  linkType: soft
+
 "@types/chai@npm:^5.2.2":
   version: 5.2.3
   resolution: "@types/chai@npm:5.2.3"
@@ -3110,32 +3138,6 @@ __metadata:
   checksum: 10c0/4a39d45492c65a4b9795381acede1bd566028ce9764ead5b41d776b391a898bf0855dd2b59d724a6711fe253ba3cacf7c9a8832887cf9dc6d48a2c5e4997c82d
   languageName: node
   linkType: hard
-
-"qpanel-db-setup@workspace:.":
-  version: 0.0.0-use.local
-  resolution: "qpanel-db-setup@workspace:."
-  dependencies:
-    "@eslint/js": "npm:^10.0.1"
-    "@stryker-mutator/core": "npm:^10.1.1"
-    "@stryker-mutator/vitest-runner": "npm:^10.1.1"
-    "@thedoctorweb_agency/qpanel-common": "npm:^0.1.0"
-    "@types/node": "npm:^26.6.11"
-    "@types/pg": "npm:^8.23.1"
-    "@vitest/coverage-v8": "npm:^5.1.2"
-    eslint: "npm:^10.15.0"
-    eslint-config-prettier: "npm:^10.1.9"
-    eslint-plugin-simple-import-sort: "npm:^14.0.0"
-    globals: "npm:^17.14.0"
-    kysely: "npm:^0.29.9"
-    pg: "npm:^8.23.1"
-    prettier: "npm:^3.10.1"
-    redis: "npm:^6"
-    typescript: "npm:^6.0.3"
-    typescript-eslint: "npm:^8.74.0"
-    vite: "npm:^8.4.0"
-    vitest: "npm:^5.1.2"
-  languageName: unknown
-  linkType: soft
 
 "qs@npm:6.15.1":
   version: 6.15.1

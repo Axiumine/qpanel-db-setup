@@ -12,6 +12,28 @@ describe('parseInvocation', () => {
     expect(parseInvocation(['--test', command])).toEqual({ command, test: true })
   })
 
+  it.each(['up', 'down', 'status'] as const)(
+    'reads migrate %s as the same command, the way the installed package spells it',
+    (command) => {
+      expect(parseInvocation(['migrate', command])).toEqual({ command, test: false })
+      expect(parseInvocation(['migrate', command, '--test'])).toEqual({ command, test: true })
+      expect(parseInvocation(['--test', 'migrate', command])).toEqual({ command, test: true })
+    }
+  )
+
+  it('refuses migrate without an action, with an unknown one, and with a command that is not a migration', () => {
+    const message = '"migrate" needs an action: up, down or status.'
+    expect(() => parseInvocation(['migrate'])).toThrow(message)
+    expect(() => parseInvocation(['migrate', 'drop'])).toThrow(message)
+    expect(() => parseInvocation(['migrate', 'create', 'name'])).toThrow(message)
+    expect(() => parseInvocation(['migrate', 'migrate', 'up'])).toThrow(message)
+  })
+
+  it('refuses an argument and --path after migrate <action>, naming the action', () => {
+    expect(() => parseInvocation(['migrate', 'up', 'extra', 'words'])).toThrow('"up" takes no argument, got "extra words".')
+    expect(() => parseInvocation(['migrate', 'down', '--path', 'key.json'])).toThrow('"down" does not take --path.')
+  })
+
   it('reads create with its name', () => {
     expect(parseInvocation(['create', 'add-client-index'])).toEqual({ command: 'create', name: 'add-client-index' })
   })
@@ -49,12 +71,13 @@ describe('parseInvocation', () => {
 
   it('has a usage text that lists every command and the options, one per line', () => {
     expect(USAGE.split('\n')).toEqual([
-      'Usage: node src/bin.mts <command> [options]',
+      'Usage: qpanel-db-setup <command> [options]   (in a checkout: node src/bin.mts <command> [options])',
       '',
-      '  up                          apply every pending migration',
-      '  down                        revert the last applied migration',
-      '  status                      list every migration and whether it is applied',
-      '  create <name>               write a new, empty migration file',
+      '  migrate up                  apply every pending migration',
+      '  migrate down                revert the last applied migration',
+      '  migrate status              list every migration and whether it is applied',
+      '                              (a checkout also takes them without "migrate": up, down, status)',
+      '  create <name>               write a new, empty migration file (in a checkout only)',
       '',
       '  master-key mint             create a master key file: one key, version 1',
       '  master-key add-version      add a key version and make it current (rotation, step 1)',

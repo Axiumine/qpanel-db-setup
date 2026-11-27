@@ -18,12 +18,13 @@ export type Invocation =
   | KeygripInvocation
 
 export const USAGE = [
-  'Usage: node src/bin.mts <command> [options]',
+  'Usage: qpanel-db-setup <command> [options]   (in a checkout: node src/bin.mts <command> [options])',
   '',
-  '  up                          apply every pending migration',
-  '  down                        revert the last applied migration',
-  '  status                      list every migration and whether it is applied',
-  '  create <name>               write a new, empty migration file',
+  '  migrate up                  apply every pending migration',
+  '  migrate down                revert the last applied migration',
+  '  migrate status              list every migration and whether it is applied',
+  '                              (a checkout also takes them without "migrate": up, down, status)',
+  '  create <name>               write a new, empty migration file (in a checkout only)',
   '',
   '  master-key mint             create a master key file: one key, version 1',
   '  master-key add-version      add a key version and make it current (rotation, step 1)',
@@ -54,6 +55,18 @@ function refuseArguments(command: string, rest: readonly string[]): void {
 
 function refusePath(command: string, { path }: Flags): void {
   if (path !== undefined) throw new Error(`"${command}" does not take --path.`)
+}
+
+const MIGRATION_COMMANDS = ['up', 'down', 'status'] as const
+
+function isMigrationCommand(word: string | undefined): word is (typeof MIGRATION_COMMANDS)[number] {
+  return MIGRATION_COMMANDS.some((command) => command === word)
+}
+
+function parseMigration(command: (typeof MIGRATION_COMMANDS)[number], rest: readonly string[], flags: Flags): Invocation {
+  refuseArguments(command, rest)
+  refusePath(command, flags)
+  return { command, test: flags.test }
 }
 
 function parseMasterKey(rest: readonly string[], { test, path }: Flags): MasterKeyInvocation {
@@ -112,11 +125,13 @@ export function parseInvocation(argv: readonly string[]): Invocation {
   const [command, ...rest] = positionals
   const flags: Flags = { test: values.test === true, path: values.path }
 
-  if (command === 'up' || command === 'down' || command === 'status') {
-    refuseArguments(command, rest)
-    refusePath(command, flags)
-    return { command, test: flags.test }
+  // `migrate up` is the spelling of the installed package; `up` alone is the one of this repo's scripts.
+  if (command === 'migrate') {
+    const [action, ...operands] = rest
+    if (!isMigrationCommand(action)) throw new Error('"migrate" needs an action: up, down or status.')
+    return parseMigration(action, operands, flags)
   }
+  if (isMigrationCommand(command)) return parseMigration(command, rest, flags)
   if (command === 'create') {
     const [name, ...extra] = rest
     if (name === undefined || extra.length > 0) {

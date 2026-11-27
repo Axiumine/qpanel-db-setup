@@ -1,0 +1,22 @@
+# Changelog
+
+All notable changes to this project will be documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+What "notable" means for a published package: an entry earns a place here if it changes what an installed copy does or holds: the `bin`, a command and its arguments, the files in the tarball, a migration, `sql/bootstrap.sql`, `redis/bootstrap-acl.sh`. Repo plumbing that never reaches the tarball (`files` is `["dist", "sql", "redis", "CHANGELOG.md"]`; npm adds `package.json`, `README.md` and `LICENSE` on its own) is recorded under the release it landed in, marked as shipping no change to the package.
+
+A new migration is a change to every service that installs the package: it reaches a service's CI only after a release and a range bump, like `@thedoctorweb_agency/qpanel-common`.
+
+## [Unreleased]
+
+### Added
+
+- **The package.** `@thedoctorweb_agency/qpanel-db-setup` is a private npm package (ADR-022; licence `AGPL-3.0-or-later`, as `qpanel-common`, ADR-018), so a service's CI can build the real `qpanel_test` schema in a throwaway PostgreSQL 18.7: `sql/bootstrap.sql` as the container's superuser, then every migration as the test migrator. It ships compiled JavaScript (`dist/src/*.mjs` and `dist/migrations/*.mjs`: Node does not strip types under `node_modules`), `sql/bootstrap.sql`, `redis/bootstrap-acl.sh` and this changelog. The migrations keep the names they have in the repo, so a database migrated from the package and one migrated from a checkout are the same database.
+- **The `qpanel-db-setup` bin** (`dist/src/bin.mjs`): `migrate up|down|status [--test]`, reading `DATABASE_MIGRATOR_URL` (`DATABASE_MIGRATOR_URL_TEST` with `--test`) exactly as the repo's `yarn migrate:*` do, plus `master-key mint|add-version|rewrap|retire` and `keygrip seed|rotate|retire`. It finds the migrations inside the installed package, not under the caller's working directory. `migrate up` and `up` are the same command: the repo's scripts keep the short spelling.
+
+### Changed
+
+- `create <name>` refuses to run from an installed copy (a folder under `node_modules`): a new `.mts` file there would be neither compiled nor loadable. Run it in a checkout.
+- The usage text names the bin (`qpanel-db-setup <command>`) and lists the migration commands as `migrate up|down|status`.
+- Repo plumbing, **ships nothing of its own**: `yarn build` (`tsc -p tsconfig.build.json`, then `chmod +x` on the bin) and `prepack`; `test/integration/package.test.mts` packs the tarball with `npm pack`, extracts it under a `node_modules` folder and runs the installed bin against `qpanel_test` (the exact file list, the manifest, `migrate status|up|down`, the schema it leaves against the committed snapshot).

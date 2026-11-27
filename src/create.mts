@@ -1,5 +1,5 @@
 import { writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { join, sep } from 'node:path'
 
 const NAME_PATTERN = /^[a-z][a-z0-9]*(-[a-z0-9]+)*$/
 
@@ -29,8 +29,15 @@ export function migrationFileName(name: string, now: Date): string {
   return `${now.toISOString().replaceAll(/\D/g, '').slice(0, 14)}-${name}.mts`
 }
 
-/** Writes the empty migration and returns its path. Never overwrites a file. */
+/**
+ * Writes the empty migration and returns its path. Never overwrites a file, and never writes into an installed
+ * package: the folder of a copy under `node_modules` holds compiled files, and a new `.mts` file there would be
+ * neither compiled nor loadable (Node does not strip types under `node_modules`).
+ */
 export async function createMigration(directory: string, name: string, now: Date): Promise<string> {
+  if (directory.split(sep).includes('node_modules')) {
+    throw new Error('"create" writes a source file: run it in a checkout of qpanel-db-setup, not in an installed copy.')
+  }
   const path = join(directory, migrationFileName(name, now))
   await writeFile(path, TEMPLATE, { flag: 'wx' })
   return path

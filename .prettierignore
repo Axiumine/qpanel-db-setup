@@ -1,5 +1,6 @@
 # Dependencies, build output and tool output: not ours to format.
 node_modules/
+dist/
 coverage/
 reports/
 .stryker-tmp/

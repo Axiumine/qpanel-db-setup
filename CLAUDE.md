@@ -1,14 +1,16 @@
 # qpanel-db-setup
 
 qPanel's PostgreSQL schema (Kysely migrations) and the one-time setup scripts of a database, its roles and its Redis ACL user.
-Not published, not imported by anyone, nothing listens on a port.
+Published as the **private** npm package `@thedoctorweb_agency/qpanel-db-setup` (ADR-022), so that a service's CI can build the real
+`qpanel_test` schema; no code imports it, and nothing listens on a port.
 
 **Read the parent first**: `../../CLAUDE.md` (workspace rules: stack, git flow, secrets, CI). This file holds only the traps of
 this repo. The reference project is the blueprint's `BEs/marketplace-db-setup`; when this file is silent, do what it does.
 
 | Need | File |
 |---|---|
-| commands, what each migration creates, the gates | [`README.md`](./README.md) |
+| commands, what each migration creates, how a service's CI uses the package, the gates | [`README.md`](./README.md) |
+| what each release changed | [`CHANGELOG.md`](./CHANGELOG.md) |
 | roles, `bootstrap.sql`, Patroni and `pg_hba`, env lines, migrations how-to | [`docs/postgres.md`](./docs/postgres.md) |
 | the Redis ACL user and its script | [`docs/redis.md`](./docs/redis.md) |
 | every table and column, and why | parent `docs/data-model.md` |
@@ -32,6 +34,24 @@ names one.
 
 ⚠️ **Never run `yarn test:mutation` / `stryker` by hand.** `pre-push` and CI are its callers. To reproduce a survivor, apply the mutant
 to the source by hand and run `yarn test`. Never lower a threshold in `vitest.config.mts` or `stryker.config.mjs`.
+
+⚠️ **A published release is the only way an edit here reaches a service's CI.** The package is what the services install, so a migration,
+`sql/bootstrap.sql` or a runner change reaches them by being released: bump `version`, changelog, merge, tag `v<version>`, then
+`~/.local/bin/qpanel-release .` (ADR-021; as qpanel-common, never `npm publish` by hand, never `yarn link`, `file:` or `portal:` into a
+service). `yarn upload` pins the public registry; the package is private (`"access": "restricted"`). A new table is also a change to
+`qpanel-common`'s `db/schema.mts` and to its release, which a service takes in the same range bump.
+
+⚠️ **The tarball ships compiled JavaScript, and `files` is a whitelist.** Node refuses to strip types from a file under `node_modules`
+(ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING), so `prepack` runs `yarn build` (`tsc -p tsconfig.build.json` into `dist/src` and
+`dist/migrations`, `.mts` imports rewritten to `.mjs`, no source maps, no declarations). A `.map` or `.d.mts` beside a migration would make
+Kysely's provider fail the run, and an `.mts` file in the tarball cannot run. The repo itself still runs the `.mts` files as they are. `dist/`
+is generated and gitignored: never edit it, never commit it. `test/integration/package.test.mts` packs, extracts under a `node_modules` folder
+and runs the installed bin; it lists the expected files by walking `src/` and `migrations/`, so a new source file needs no edit there, and
+a new top-level path in `files` does. A dependency the compiled code imports must be in `dependencies`, or that test fails.
+
+⚠️ **The bin is `dist/src/bin.mjs`, and the migrations folder is found next to it** (`MIGRATIONS_DIR` in `src/migrator.mts`, relative to the
+module), never relative to the caller's working directory. Do not move `src/` or `migrations/` apart, and do not add a path that assumes the
+repo layout. `create` refuses to run from a copy under `node_modules`.
 
 ## Traps
 

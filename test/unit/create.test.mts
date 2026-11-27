@@ -1,4 +1,4 @@
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -66,6 +66,23 @@ describe('createMigration', () => {
     await createMigration(dir, 'twice', NOW)
 
     await expect(createMigration(dir, 'twice', NOW)).rejects.toMatchObject({ code: 'EEXIST' })
+  })
+
+  it('refuses to write into an installed copy of the package, under node_modules, and writes nothing', async () => {
+    const installed = join(dir, 'node_modules', '@thedoctorweb_agency', 'qpanel-db-setup', 'dist', 'migrations')
+    mkdirSync(installed, { recursive: true })
+
+    await expect(createMigration(installed, 'nowhere', NOW)).rejects.toThrow(
+      '"create" writes a source file: run it in a checkout of qpanel-db-setup, not in an installed copy.'
+    )
+    expect(readdirSync(installed)).toEqual([])
+  })
+
+  it('only refuses a folder that has a node_modules segment, not one that merely mentions the word', async () => {
+    const lookalike = join(dir, 'my_node_modules_backup')
+    mkdirSync(lookalike)
+
+    expect(await createMigration(lookalike, 'fine', NOW)).toBe(join(lookalike, '20261127090503-fine.mts'))
   })
 
   it('writes a template that a migration provider accepts: it exports up and down', () => {
