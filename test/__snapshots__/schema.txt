@@ -115,16 +115,17 @@ column db_instance_node.node_role: text, null
 column db_instance_node.port: integer, not null
 column db_instance_node.position: integer, not null, default 0
 column db_instance_node.updated_at: timestamp with time zone, not null, default now()
-column domain.annual_fee_cents: integer, not null
 column domain.auto_renew: boolean, not null, default false
 column domain.created_at: timestamp with time zone, not null, default now()
-column domain.currency: character(3), not null, default 'EUR'::bpchar
 column domain.expires_on: date, not null
 column domain.id: uuid, not null, default uuidv7()
 column domain.id_client: uuid, not null
 column domain.id_registrar: uuid, not null
+column domain.invoice_frequency: invoice_frequency, not null, default 'annual'::invoice_frequency
 column domain.name: citext, not null
 column domain.notes: text, null
+column domain.payment_terms_days: integer, not null, default 30
+column domain.price_cents: integer, not null
 column domain.updated_at: timestamp with time zone, not null, default now()
 column registrar.created_at: timestamp with time zone, not null, default now()
 column registrar.icon_bytes: bytea, null
@@ -146,9 +147,12 @@ column secret.wrapped_dek: bytea, not null
 column service.created_at: timestamp with time zone, not null, default now()
 column service.id: uuid, not null, default uuidv7()
 column service.id_subdomain: uuid, not null
+column service.invoice_frequency: invoice_frequency, null
 column service.name: text, not null
 column service.notes: text, null
+column service.payment_terms_days: integer, null
 column service.port: integer, null
+column service.price_cents: integer, null
 column service.updated_at: timestamp with time zone, not null, default now()
 column subdomain.created_at: timestamp with time zone, not null, default now()
 column subdomain.environment: environment, null
@@ -190,11 +194,11 @@ constraint db_instance_node.db_instance_node_pkey: PRIMARY KEY (id)
 constraint db_instance_node.db_instance_node_port_range: CHECK (((port >= 1) AND (port <= 65535)))
 constraint db_instance_node.id_datacenter: FOREIGN KEY (id_datacenter) REFERENCES datacenter(id) ON DELETE RESTRICT
 constraint db_instance_node.id_db_instance: FOREIGN KEY (id_db_instance) REFERENCES db_instance(id) ON DELETE CASCADE
-constraint domain.domain_annual_fee_cents_not_negative: CHECK ((annual_fee_cents >= 0))
-constraint domain.domain_currency_format: CHECK ((currency ~ '^[A-Z]{3}$'::text))
 constraint domain.domain_name_lower_case: CHECK (((name)::text = lower((name)::text)))
 constraint domain.domain_name_unique: UNIQUE (name)
+constraint domain.domain_payment_terms_days_range: CHECK (((payment_terms_days >= 0) AND (payment_terms_days <= 365)))
 constraint domain.domain_pkey: PRIMARY KEY (id)
+constraint domain.domain_price_cents_not_negative: CHECK ((price_cents >= 0))
 constraint domain.id_client: FOREIGN KEY (id_client) REFERENCES client(id) ON DELETE RESTRICT
 constraint domain.id_registrar: FOREIGN KEY (id_registrar) REFERENCES registrar(id) ON DELETE RESTRICT
 constraint registrar.registrar_icon_both_or_none: CHECK (((icon_mime IS NULL) = (icon_bytes IS NULL)))
@@ -204,9 +208,12 @@ constraint registrar.registrar_name_unique: UNIQUE (name)
 constraint registrar.registrar_pkey: PRIMARY KEY (id)
 constraint secret.secret_pkey: PRIMARY KEY (id)
 constraint service.id_subdomain: FOREIGN KEY (id_subdomain) REFERENCES subdomain(id) ON DELETE CASCADE
+constraint service.service_billing_all_or_none: CHECK ((num_nulls(price_cents, invoice_frequency, payment_terms_days) = ANY (ARRAY[0, 3])))
 constraint service.service_id_subdomain_name_unique: UNIQUE (id_subdomain, name)
+constraint service.service_payment_terms_days_range: CHECK (((payment_terms_days >= 0) AND (payment_terms_days <= 365)))
 constraint service.service_pkey: PRIMARY KEY (id)
 constraint service.service_port_range: CHECK (((port >= 1) AND (port <= 65535)))
+constraint service.service_price_cents_not_negative: CHECK ((price_cents >= 0))
 constraint subdomain.id_domain: FOREIGN KEY (id_domain) REFERENCES domain(id) ON DELETE CASCADE
 constraint subdomain.subdomain_id_domain_label_unique: UNIQUE (id_domain, label)
 constraint subdomain.subdomain_pkey: PRIMARY KEY (id)
@@ -216,6 +223,7 @@ constraint subdomain_app_database.subdomain_app_database_pkey: PRIMARY KEY (id_s
 enum db_engine: mongodb, redis, postgres, mysql
 enum db_topology: standalone, replica_set, sharded, cluster, sentinel
 enum environment: development, testing, staging, production
+enum invoice_frequency: monthly, quarterly, semiannual, annual, one_off
 function delete_owned_secret: CREATE OR REPLACE FUNCTION qpanel.delete_owned_secret() RETURNS trigger LANGUAGE plpgsql AS $function$ BEGIN DELETE FROM qpanel.secret WHERE id = OLD.id_secret; RETURN NULL; END $function$ 
 function set_updated_at: CREATE OR REPLACE FUNCTION qpanel.set_updated_at() RETURNS trigger LANGUAGE plpgsql AS $function$ BEGIN NEW.updated_at := now(); RETURN NEW; END $function$ 
 index admin_email_unique: CREATE UNIQUE INDEX admin_email_unique ON qpanel.admin USING btree (email)

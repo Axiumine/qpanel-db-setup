@@ -76,6 +76,43 @@ describe('the migrations, one at a time, against a real PostgreSQL', () => {
     await succeeds(migrator.migrateToLatest())
   })
 
+  it('billing-fields carries the rows that exist: a domain keeps its price, becomes annual with 30 days, and goes back', async () => {
+    const before = '20261127001700-create-subdomain-app-database'
+    await succeeds(migrator.migrateTo(before))
+    const { rows: registrars } = await sql<{
+      id: string
+    }>`INSERT INTO qpanel.registrar (name) VALUES ('Registrar') RETURNING id`.execute(db)
+    const { rows: clients } = await sql<{
+      id: string
+    }>`INSERT INTO qpanel.client (legal_name) VALUES ('Acme') RETURNING id`.execute(db)
+    const [registrarId, clientId] = [registrars[0]?.id, clients[0]?.id]
+    await sql`
+      INSERT INTO qpanel.domain (name, id_registrar, id_client, expires_on, annual_fee_cents, currency)
+      VALUES ('example.com', ${registrarId}, ${clientId}, '2027-01-31', 1500, 'USD')
+    `.execute(db)
+    const { rows: subdomains } = await sql<{ id: string }>`
+      INSERT INTO qpanel.subdomain (id_domain, label) SELECT id, 'www' FROM qpanel.domain RETURNING id
+    `.execute(db)
+    await sql`INSERT INTO qpanel.service (id_subdomain, name) VALUES (${subdomains[0]?.id}, 'web')`.execute(db)
+
+    await succeeds(migrator.migrateToLatest())
+    expect((await sql`SELECT price_cents, invoice_frequency, payment_terms_days FROM qpanel.domain`.execute(db)).rows).toEqual([
+      { price_cents: 1500, invoice_frequency: 'annual', payment_terms_days: 30 }
+    ])
+    expect((await sql`SELECT price_cents, invoice_frequency, payment_terms_days FROM qpanel.service`.execute(db)).rows).toEqual([
+      { price_cents: null, invoice_frequency: null, payment_terms_days: null }
+    ])
+
+    // Going back keeps the price under its old name; EUR is what the only currency was, whatever the column held.
+    await succeeds(migrator.migrateDown())
+    expect((await sql`SELECT annual_fee_cents, currency FROM qpanel.domain`.execute(db)).rows).toEqual([
+      { annual_fee_cents: 1500, currency: 'EUR' }
+    ])
+
+    await revertAll(migrator)
+    await succeeds(migrator.migrateToLatest())
+  })
+
   it('records every applied migration in qpanel.kysely_migration, and nothing else is a bookkeeping table', async () => {
     const names = (await migrator.getMigrations()).map((migration) => migration.name)
     const { rows } = await sql<{ name: string }>`SELECT name FROM qpanel.kysely_migration ORDER BY name`.execute(db)

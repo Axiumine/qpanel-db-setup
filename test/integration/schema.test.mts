@@ -75,7 +75,7 @@ const secret = (): Promise<string> =>
 
 async function domain(registrarId: string, clientId: string, name = 'example.com'): Promise<string> {
   return id(sql`
-    INSERT INTO qpanel.domain (name, id_registrar, id_client, expires_on, annual_fee_cents)
+    INSERT INTO qpanel.domain (name, id_registrar, id_client, expires_on, price_cents)
     VALUES (${name}, ${registrarId}, ${clientId}, '2027-01-31', 1200) RETURNING id
   `)
 }
@@ -395,12 +395,12 @@ describe('domain', () => {
     const [registrarId, clientId] = [await registrar(), await client()]
 
     await accepted(
-      sql`INSERT INTO qpanel.domain (name, id_registrar, id_client, expires_on, annual_fee_cents) VALUES ('xn--bcher-kva.example', ${registrarId}, ${clientId}, '2027-01-31', 0)`
+      sql`INSERT INTO qpanel.domain (name, id_registrar, id_client, expires_on, price_cents) VALUES ('xn--bcher-kva.example', ${registrarId}, ${clientId}, '2027-01-31', 0)`
     )
 
     for (const bad of ['Example.com', 'EXAMPLE.COM', 'exAmple.com']) {
       await rejected(
-        sql`INSERT INTO qpanel.domain (name, id_registrar, id_client, expires_on, annual_fee_cents) VALUES (${bad}, ${registrarId}, ${clientId}, '2027-01-31', 0)`,
+        sql`INSERT INTO qpanel.domain (name, id_registrar, id_client, expires_on, price_cents) VALUES (${bad}, ${registrarId}, ${clientId}, '2027-01-31', 0)`,
         '23514',
         'domain_name_lower_case'
       )
@@ -412,7 +412,7 @@ describe('domain', () => {
     await domain(registrarId, clientId, 'example.com')
 
     await rejected(
-      sql`INSERT INTO qpanel.domain (name, id_registrar, id_client, expires_on, annual_fee_cents) VALUES ('example.com', ${registrarId}, ${clientId}, '2027-01-31', 0)`,
+      sql`INSERT INTO qpanel.domain (name, id_registrar, id_client, expires_on, price_cents) VALUES ('example.com', ${registrarId}, ${clientId}, '2027-01-31', 0)`,
       '23505',
       'domain_name_unique'
     )
@@ -420,39 +420,69 @@ describe('domain', () => {
     expect(await one(sql<{ type: string }>`SELECT pg_typeof(name)::text AS type FROM qpanel.domain`)).toEqual({ type: 'citext' })
   })
 
-  it('refuses a negative annual fee and accepts zero', async () => {
+  it('refuses a negative price and accepts zero', async () => {
     const [registrarId, clientId] = [await registrar(), await client()]
-    const insert = (fee: number): RawBuilder<unknown> =>
-      sql`INSERT INTO qpanel.domain (name, id_registrar, id_client, expires_on, annual_fee_cents) VALUES (${`fee${String(fee + 1)}.example`}, ${registrarId}, ${clientId}, '2027-01-31', ${fee})`
+    const insert = (price: number): RawBuilder<unknown> =>
+      sql`INSERT INTO qpanel.domain (name, id_registrar, id_client, expires_on, price_cents) VALUES (${`price${String(price + 1)}.example`}, ${registrarId}, ${clientId}, '2027-01-31', ${price})`
 
     await accepted(insert(0))
-    await accepted(insert(1200))
-    await rejected(insert(-1), '23514', 'domain_annual_fee_cents_not_negative')
+    await accepted(insert(1500))
+    await rejected(insert(-1), '23514', 'domain_price_cents_not_negative')
   })
 
-  it('defaults to EUR, no auto renewal, and takes three upper-case letters as the currency', async () => {
-    const [registrarId, clientId] = [await registrar(), await client()]
-    const domainId = await domain(registrarId, clientId)
+  it('defaults to no auto renewal, invoiced annually with 30 days to pay, and has no currency: it is EUR (ADR-019)', async () => {
+    const domainId = await domain(await registrar(), await client())
 
     expect(
       await one(
-        sql<{ currency: string; auto_renew: boolean }>`SELECT currency, auto_renew FROM qpanel.domain WHERE id = ${domainId}`
+        sql<{
+          auto_renew: boolean
+          invoice_frequency: string
+          payment_terms_days: number
+        }>`SELECT auto_renew, invoice_frequency, payment_terms_days FROM qpanel.domain WHERE id = ${domainId}`
       )
-    ).toEqual({ currency: 'EUR', auto_renew: false })
+    ).toEqual({ auto_renew: false, invoice_frequency: 'annual', payment_terms_days: 30 })
 
-    const update = (currency: string): RawBuilder<unknown> =>
-      sql`UPDATE qpanel.domain SET currency = ${currency} WHERE id = ${domainId}`
-    await accepted(update('USD'))
-    for (const bad of ['eur', 'Eur', 'EU', 'E1R', 'EU1']) await rejected(update(bad), '23514', 'domain_currency_format')
-    await rejected(update('EURO'), '22001')
-    await rejected(sql`UPDATE qpanel.domain SET currency = NULL WHERE id = ${domainId}`, '23502')
+    // 42703: undefined column. The renamed and the dropped column are gone, not aliased.
+    await rejected(sql`SELECT currency FROM qpanel.domain`, '42703')
+    await rejected(sql`SELECT annual_fee_cents FROM qpanel.domain`, '42703')
   })
 
-  it('requires an expiry date and a fee', async () => {
+  it('takes every invoice frequency, and no other word', async () => {
+    const domainId = await domain(await registrar(), await client())
+    const update = (frequency: string): RawBuilder<unknown> =>
+      sql`UPDATE qpanel.domain SET invoice_frequency = ${frequency} WHERE id = ${domainId}`
+
+    for (const frequency of ['monthly', 'quarterly', 'semiannual', 'annual', 'one_off']) {
+      await accepted(update(frequency))
+      expect(await count('domain', sql`invoice_frequency = ${frequency}`)).toBe(1)
+    }
+    // 22P02: invalid input value for an enum.
+    for (const bad of ['yearly', 'Annual', 'one-off', 'weekly', '']) await rejected(update(bad), '22P02')
+    await rejected(sql`UPDATE qpanel.domain SET invoice_frequency = NULL WHERE id = ${domainId}`, '23502')
+    expect(await one(sql<{ type: string }>`SELECT pg_typeof(invoice_frequency)::text AS type FROM qpanel.domain`)).toEqual({
+      type: 'invoice_frequency'
+    })
+  })
+
+  it('takes payment terms from 0 to 365 days, and requires them', async () => {
+    const domainId = await domain(await registrar(), await client())
+    const update = (days: number): RawBuilder<unknown> =>
+      sql`UPDATE qpanel.domain SET payment_terms_days = ${days} WHERE id = ${domainId}`
+
+    for (const days of [0, 1, 30, 60, 365]) {
+      await accepted(update(days))
+      expect(await count('domain', sql`payment_terms_days = ${days}`)).toBe(1)
+    }
+    for (const days of [-1, 366, 1000]) await rejected(update(days), '23514', 'domain_payment_terms_days_range')
+    await rejected(sql`UPDATE qpanel.domain SET payment_terms_days = NULL WHERE id = ${domainId}`, '23502')
+  })
+
+  it('requires an expiry date and a price', async () => {
     const [registrarId, clientId] = [await registrar(), await client()]
 
     await rejected(
-      sql`INSERT INTO qpanel.domain (name, id_registrar, id_client, annual_fee_cents) VALUES ('a.example', ${registrarId}, ${clientId}, 0)`,
+      sql`INSERT INTO qpanel.domain (name, id_registrar, id_client, price_cents) VALUES ('a.example', ${registrarId}, ${clientId}, 0)`,
       '23502'
     )
     await rejected(
@@ -465,12 +495,12 @@ describe('domain', () => {
     const [registrarId, clientId] = [await registrar(), await client()]
 
     await rejected(
-      sql`INSERT INTO qpanel.domain (name, id_registrar, id_client, expires_on, annual_fee_cents) VALUES ('a.example', uuidv7(), ${clientId}, '2027-01-31', 0)`,
+      sql`INSERT INTO qpanel.domain (name, id_registrar, id_client, expires_on, price_cents) VALUES ('a.example', uuidv7(), ${clientId}, '2027-01-31', 0)`,
       '23503',
       'id_registrar'
     )
     await rejected(
-      sql`INSERT INTO qpanel.domain (name, id_registrar, id_client, expires_on, annual_fee_cents) VALUES ('a.example', ${registrarId}, uuidv7(), '2027-01-31', 0)`,
+      sql`INSERT INTO qpanel.domain (name, id_registrar, id_client, expires_on, price_cents) VALUES ('a.example', ${registrarId}, uuidv7(), '2027-01-31', 0)`,
       '23503',
       'id_client'
     )
@@ -542,6 +572,92 @@ describe('subdomain and service', () => {
 
     for (const port of [1, 80, 65535, null]) await accepted(insert(`port-${String(port)}`, port))
     for (const port of [0, -1, 65536, 100000]) await rejected(insert(`bad-${String(port)}`, port), '23514', 'service_port_range')
+  })
+
+  it('is free of billing by default: no price, no frequency, no payment terms', async () => {
+    const subdomainId = await subdomain(await domain(await registrar(), await client()))
+    await accepted(sql`INSERT INTO qpanel.service (id_subdomain, name) VALUES (${subdomainId}, 'web')`)
+
+    expect(
+      await one(
+        sql<{
+          price_cents: number | null
+          invoice_frequency: string | null
+          payment_terms_days: number | null
+        }>`SELECT price_cents, invoice_frequency, payment_terms_days FROM qpanel.service`
+      )
+    ).toEqual({ price_cents: null, invoice_frequency: null, payment_terms_days: null })
+  })
+
+  it('takes a price, an invoice frequency and payment terms together, and any frequency of the enum', async () => {
+    const subdomainId = await subdomain(await domain(await registrar(), await client()))
+    const insert = (name: string, price: number, frequency: string, days: number): RawBuilder<unknown> =>
+      sql`INSERT INTO qpanel.service (id_subdomain, name, price_cents, invoice_frequency, payment_terms_days) VALUES (${subdomainId}, ${name}, ${price}, ${frequency}, ${days})`
+
+    // EUR 10 invoiced monthly is 1000 a month: the price is the amount of each invoice.
+    await accepted(insert('monthly', 1000, 'monthly', 30))
+    for (const frequency of ['quarterly', 'semiannual', 'annual', 'one_off']) await accepted(insert(frequency, 0, frequency, 0))
+    expect(
+      await count('service', sql`price_cents IS NOT NULL AND invoice_frequency IS NOT NULL AND payment_terms_days IS NOT NULL`)
+    ).toBe(5)
+    expect(await count('service', sql`invoice_frequency = 'monthly' AND price_cents = 1000 AND payment_terms_days = 30`)).toBe(1)
+    // 22P02: invalid input value for an enum.
+    await rejected(insert('bad', 1000, 'yearly', 30), '22P02')
+  })
+
+  it('refuses a negative price and takes zero', async () => {
+    const subdomainId = await subdomain(await domain(await registrar(), await client()))
+    const insert = (name: string, price: number): RawBuilder<unknown> =>
+      sql`INSERT INTO qpanel.service (id_subdomain, name, price_cents, invoice_frequency, payment_terms_days) VALUES (${subdomainId}, ${name}, ${price}, 'monthly', 30)`
+
+    await accepted(insert('free', 0))
+    await rejected(insert('negative', -1), '23514', 'service_price_cents_not_negative')
+  })
+
+  it('takes payment terms from 0 to 365 days', async () => {
+    const subdomainId = await subdomain(await domain(await registrar(), await client()))
+    const insert = (name: string, days: number): RawBuilder<unknown> =>
+      sql`INSERT INTO qpanel.service (id_subdomain, name, price_cents, invoice_frequency, payment_terms_days) VALUES (${subdomainId}, ${name}, 1000, 'monthly', ${days})`
+
+    for (const days of [0, 1, 30, 365]) await accepted(insert(`days-${String(days)}`, days))
+    for (const days of [-1, 366, 1000])
+      await rejected(insert(`bad-${String(days)}`, days), '23514', 'service_payment_terms_days_range')
+  })
+
+  it('has all three billing columns or none: a price without a frequency or terms, or the reverse, is refused', async () => {
+    const subdomainId = await subdomain(await domain(await registrar(), await client()))
+    const columns = [
+      ['price_cents', 1000],
+      ['invoice_frequency', 'monthly'],
+      ['payment_terms_days', 30]
+    ] as const
+
+    // Every proper, non-empty subset of the three columns: 3 with one set, 3 with two.
+    for (let mask = 1; mask < 7; mask += 1) {
+      const set = columns.filter((_, index) => (mask >> index) % 2 === 1)
+      await rejected(
+        sql`INSERT INTO qpanel.service (id_subdomain, name, ${sql.join(set.map(([column]) => sql.ref(column)))}) VALUES (${subdomainId}, ${`partial-${String(mask)}`}, ${sql.join(set.map(([, value]) => value))})`,
+        '23514',
+        'service_billing_all_or_none'
+      )
+    }
+    expect(await count('service')).toBe(0)
+  })
+
+  it('keeps all or none of the billing columns when a row is updated, too', async () => {
+    const subdomainId = await subdomain(await domain(await registrar(), await client()))
+    await accepted(sql`INSERT INTO qpanel.service (id_subdomain, name) VALUES (${subdomainId}, 'web')`)
+
+    await rejected(sql`UPDATE qpanel.service SET price_cents = 1000`, '23514', 'service_billing_all_or_none')
+    await rejected(sql`UPDATE qpanel.service SET invoice_frequency = 'annual'`, '23514', 'service_billing_all_or_none')
+    await rejected(sql`UPDATE qpanel.service SET payment_terms_days = 30`, '23514', 'service_billing_all_or_none')
+    await accepted(sql`UPDATE qpanel.service SET price_cents = 1500, invoice_frequency = 'annual', payment_terms_days = 30`)
+
+    await rejected(sql`UPDATE qpanel.service SET price_cents = NULL`, '23514', 'service_billing_all_or_none')
+    await rejected(sql`UPDATE qpanel.service SET invoice_frequency = NULL`, '23514', 'service_billing_all_or_none')
+    await rejected(sql`UPDATE qpanel.service SET payment_terms_days = NULL`, '23514', 'service_billing_all_or_none')
+    await accepted(sql`UPDATE qpanel.service SET price_cents = NULL, invoice_frequency = NULL, payment_terms_days = NULL`)
+    expect(await count('service', sql`price_cents IS NULL AND invoice_frequency IS NULL AND payment_terms_days IS NULL`)).toBe(1)
   })
 
   it('goes with its domain: deleting a domain deletes its subdomains and their services', async () => {
