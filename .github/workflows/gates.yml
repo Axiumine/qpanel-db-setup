@@ -25,13 +25,15 @@
 # datastore's own image.
 #
 #   PostgreSQL  a `services:` container. `sql/bootstrap.sql -v env=test` runs TWICE to show it is
-#               idempotent, and then the roles and the database owner are asserted.
+#               idempotent, and then the roles and the database owner are asserted. Further down,
+#               `yarn migrate:up --test` applies the migrations to it, and the integration tests
+#               (`yarn test:cov`, `yarn test:mutation`) revert and replay them against it.
 #   Redis       a three-master cluster of `docker run` containers on the host network (a
 #               `services:` entry is one container, and a cluster is three). `redis/bootstrap-acl.sh`
 #               creates the `qpanel_dev` ACL user on every node, and its own DRYRUN checks must pass.
 #
-# Both steps need no package.json. The package gates that follow need one, and without it they
-# are skipped with a notice: the moment package.json exists every gate it declares is mandatory,
+# Both bootstrap steps need no package.json. The package gates that follow need one: the moment
+# package.json exists every gate it declares is mandatory,
 # and `yarn test:cov` here runs against the PostgreSQL started below, not a unit-only subset.
 name: Gates
 
@@ -62,7 +64,8 @@ jobs:
       CI_REDIS_USER_PASSWORD: throwaway-redis-dev-user-password
     services:
       postgres:
-        image: postgres:16.16@sha256:ce81150802644ddfac1db4da9e63be6f2a3818aa6ee98a7a28838aeea65dc37a
+        # PostgreSQL 18, as on the owner's servers (18.7 today): the migrations use `uuidv7()`, which 18 introduced.
+        image: postgres:18.7@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
         env:
           POSTGRES_PASSWORD: throwaway-postgres-superuser
         # A container port with no host port publishes to a random free one, so two jobs on one
@@ -338,9 +341,29 @@ jobs:
         if: steps.scaffold.outputs.present == 'true'
         run: yarn install --immutable
 
-      # qpanel-db-setup has not decided its toolchain yet (eslint, prettier, TypeScript), so the lint
-      # and type gates run when package.json declares them — the same reading the hooks do. Coverage and
-      # mutation always run in full here, because the PostgreSQL above is what they need.
+      # The migrator's and the app role's URLs of the throwaway PostgreSQL above, for every step below:
+      # the migration runner, the integration tests and Stryker read them from the environment. The
+      # passwords are the job's own throwaway ones, and the published port is only known here.
+      - name: Point the package at the throwaway PostgreSQL
+        env:
+          PG_PORT: ${{ job.services.postgres.ports['5432'] }}
+        run: |
+          {
+            echo "DATABASE_MIGRATOR_URL_TEST=postgresql://qpanel_test_migrator:${CI_MIGRATOR_PASSWORD}@127.0.0.1:${PG_PORT}/qpanel_test?sslmode=disable"
+            echo "DATABASE_URL_TEST=postgresql://qpanel_test_app:${CI_APP_PASSWORD}@127.0.0.1:${PG_PORT}/qpanel_test?sslmode=disable"
+          } >> "$GITHUB_ENV"
+
+      # The runner itself, end to end, on a database bootstrap.sql just made: up, then the status list.
+      # The tests below revert and replay everything again, so this step proves the command line and the
+      # tests prove the schema.
+      - name: Apply the migrations (yarn migrate:up --test)
+        if: steps.scaffold.outputs.present == 'true'
+        run: |
+          yarn migrate:up --test
+          yarn migrate:status --test
+
+      # The lint and type gates run when package.json declares them, the same reading the hooks do.
+      # Coverage and mutation always run in full here, because the PostgreSQL above is what they need.
       - name: Which gates does this package declare
         id: scripts
         if: steps.scaffold.outputs.present == 'true'
@@ -386,14 +409,10 @@ jobs:
 
       - name: Gate 5 - migrations replay against PostgreSQL, coverage 100% (yarn test:cov)
         if: steps.scripts.outputs.coverage == 'true'
-        env:
-          DATABASE_MIGRATOR_URL_TEST: postgresql://qpanel_test_migrator:${{ env.CI_MIGRATOR_PASSWORD }}@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/qpanel_test?sslmode=disable
         run: yarn test:cov
 
       - name: Gate 6 - mutation score 100 (yarn test:mutation)
         if: steps.scripts.outputs.mutation == 'true'
-        env:
-          DATABASE_MIGRATOR_URL_TEST: postgresql://qpanel_test_migrator:${{ env.CI_MIGRATOR_PASSWORD }}@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/qpanel_test?sslmode=disable
         run: yarn test:mutation
 
       # The cluster is thrown away whatever happened above, cancelled and failed runs included.
