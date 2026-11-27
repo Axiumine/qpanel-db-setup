@@ -31,6 +31,9 @@
 #   Redis       a three-master cluster of `docker run` containers on the host network (a
 #               `services:` entry is one container, and a cluster is three). `redis/bootstrap-acl.sh`
 #               creates the `qpanel_dev` ACL user on every node, and its own DRYRUN checks must pass.
+#               The same cluster, as that user, is what the integration tests of the `keygrip` commands
+#               (`test/integration/keygrip.test.mts`) run against: the REDIS_* variables are exported to
+#               the package gates below, next to the PostgreSQL ones.
 #
 # Both bootstrap steps need no package.json. The package gates that follow need one: the moment
 # package.json exists every gate it declares is mandatory,
@@ -351,6 +354,23 @@ jobs:
           {
             echo "DATABASE_MIGRATOR_URL_TEST=postgresql://qpanel_test_migrator:${CI_MIGRATOR_PASSWORD}@127.0.0.1:${PG_PORT}/qpanel_test?sslmode=disable"
             echo "DATABASE_URL_TEST=postgresql://qpanel_test_app:${CI_APP_PASSWORD}@127.0.0.1:${PG_PORT}/qpanel_test?sslmode=disable"
+          } >> "$GITHUB_ENV"
+
+      # The Redis cluster above, as the `qpanel_dev` user that redis/bootstrap-acl.sh created on it, for the Keygrip commands'
+      # integration tests and Stryker. The names are the ones `@axiumine/koa-utils`' Redis client reads, which is what
+      # `src/redis.mts` reads too. The password is the job's own throwaway one; there is no KEYGRIP_KEK here, the tests
+      # mint one per test.
+      - name: Point the package at the throwaway Redis cluster
+        if: steps.scaffold.outputs.present == 'true'
+        run: |
+          {
+            echo 'REDIS_IS_CLUSTER=1'
+            echo 'REDIS_USERNAME=qpanel_dev'
+            echo "REDIS_PASSWORD=$CI_REDIS_USER_PASSWORD"
+            for i in 1 2 3; do
+              echo "REDIS_DB${i}_HOST=127.0.0.1"
+              echo "REDIS_DB${i}_PORT=$((REDIS_CI_BASE + i))"
+            done
           } >> "$GITHUB_ENV"
 
       # The runner itself, end to end, on a database bootstrap.sql just made: up, then the status list.
