@@ -1,16 +1,4 @@
-import { existsSync } from 'node:fs'
-import { dirname, join, parse } from 'node:path'
-
-import { loadEnvFile } from '../../src/env.mts'
-
-/** The nearest `name` in `from` or any directory above it, the way direnv finds the nearest `.envrc`. */
-export function findUp(name: string, from: string): string | undefined {
-  for (let dir = from; ; dir = dirname(dir)) {
-    const candidate = join(dir, name)
-    if (existsSync(candidate)) return candidate
-    if (dir === parse(dir).root) return undefined
-  }
-}
+import { findUp, loadEnvFile } from '../../src/env.mts'
 
 let loaded = false
 

@@ -4,8 +4,8 @@ import { join } from 'node:path'
 
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 
-import { loadEnvFile, requireVariable } from '../../src/env.mts'
-import { findUp, requireEnv } from '../support/env.mts'
+import { findUp, loadEnvFile, requireVariable } from '../../src/env.mts'
+import { requireEnv } from '../support/env.mts'
 
 let dir: string
 

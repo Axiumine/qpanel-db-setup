@@ -1,5 +1,15 @@
-import { type PathLike, readFileSync } from 'node:fs'
+import { existsSync, type PathLike, readFileSync } from 'node:fs'
+import { dirname, join, parse } from 'node:path'
 import { parseEnv } from 'node:util'
+
+/** The nearest `name` in `from` or any directory above it, the way direnv finds the nearest `.envrc`. */
+export function findUp(name: string, from: string): string | undefined {
+  for (let dir = from; ; dir = dirname(dir)) {
+    const candidate = join(dir, name)
+    if (existsSync(candidate)) return candidate
+    if (dir === parse(dir).root) return undefined
+  }
+}
 
 /**
  * Loads one dotenv file into `env` the way the workspace layer does (`envrc`): a value that is already

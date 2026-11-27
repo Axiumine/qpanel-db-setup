@@ -1,11 +1,17 @@
 // The one entry point: `yarn migrate:up|down|status|create` runs this file, which Node executes as it is
 // (type stripping). Everything it decides lives in cli.mts, which is tested; what is left here is the
 // wiring to the process, and it is named in coverage-exempt.txt for that reason.
-import { main } from './cli.mts'
-import { loadEnvFile } from './env.mts'
+import { fileURLToPath } from 'node:url'
 
-// This repo's env file fills in what the shell did not export (direnv, CI). It is read here and nowhere
-// else, and its values are never printed.
+import { main } from './cli.mts'
+import { findUp, loadEnvFile } from './env.mts'
+
+// The two env files fill in what the shell did not export (direnv, CI), in the order the tests use: the
+// workspace's shared file (Redis, KEYGRIP_KEK, DATABASE_URL, found by walking up from this repo), then this
+// repo's own. Neither overrides an exported value. They are read here and nowhere else, and their values are
+// never printed.
+const shared = findUp('.env.shared', fileURLToPath(new URL('..', import.meta.url)))
+if (shared !== undefined) loadEnvFile(shared)
 loadEnvFile(new URL('../.env', import.meta.url))
 
 process.exitCode = await main(process.argv.slice(2), {

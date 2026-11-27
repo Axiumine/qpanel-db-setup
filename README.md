@@ -153,7 +153,9 @@ still verify); `retire <id>` drops a key that no longer signs, and refuses the o
 
 They read the variables `@axiumine/koa-utils`' Redis client reads: `REDIS_IS_CLUSTER=1` (a cluster only), `REDIS_DB1..3_HOST` /
 `_PORT`, `REDIS_USERNAME`, `REDIS_PASSWORD`, `REDIS_KEY` (the user plus a colon, `qpanel_dev:`), plus `KEYGRIP_KEK`. These come
-from the workspace's shared env layer; none of them goes in this repo's own env file. The output has only the namespace, the
+from the workspace's shared env layer; none of them goes in this repo's own env file. Every command (`src/bin.mts`) loads that
+shared file itself, found by walking up from this repo, then this repo's own, so no direnv is needed; an exported value always
+wins. The output has only the namespace, the
 version and a fingerprint. A wrong `KEYGRIP_KEK` is refused (`KEYGRIP_KEK is not base64 of 32 bytes, or is not the key the
 Keygrip record was wrapped under.`) and changes nothing. The record has no TTL, by design: a service cannot sign without it.
 
