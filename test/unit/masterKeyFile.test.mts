@@ -10,7 +10,7 @@ import {
   writeFileSync
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, relative } from 'node:path'
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
@@ -267,15 +267,11 @@ describe('replaceFile', () => {
     expect(spy.unlinked).toEqual([spy.renamed[0]?.from])
   })
 
-  it('works on a file name relative to the working directory', async () => {
+  it('works on a path relative to the working directory', async () => {
+    // Not process.chdir(): Stryker runs the tests in workers, which refuse it.
     const path = original()
-    const previous = process.cwd()
-    process.chdir(dir)
-    try {
-      await replaceFile('key.json', 'new')
-    } finally {
-      process.chdir(previous)
-    }
+
+    await replaceFile(relative(process.cwd(), path), 'new')
 
     expect(readFileSync(path, 'utf8')).toBe('new')
     expect(readdirSync(dir)).toEqual(['key.json'])

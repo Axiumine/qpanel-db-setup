@@ -10,7 +10,7 @@ import {
   writeFileSync
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, relative } from 'node:path'
 
 import {
   MasterKeyError,
@@ -154,14 +154,9 @@ describe('mint', () => {
     await expect(mint(join(dir, 'missing', 'key.json'), lines().io)).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
-  it('checks the directory of a file name relative to the working directory', async () => {
-    const previous = process.cwd()
-    process.chdir(dir)
-    try {
-      await mint('key.json', lines().io)
-    } finally {
-      process.chdir(previous)
-    }
+  it('checks the directory of a path relative to the working directory', async () => {
+    // Not process.chdir(): Stryker runs the tests in workers, which refuse it.
+    await mint(relative(process.cwd(), join(dir, 'key.json')), lines().io)
 
     expect(readMasterKeyRing(join(dir, 'key.json')).current).toBe(1)
   })
