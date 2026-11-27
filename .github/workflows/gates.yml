@@ -268,27 +268,34 @@ jobs:
 
       - name: Assert the ACL user works through the cluster, and only inside its prefix
         run: |
-          set -euo pipefail
-          # The last line of the answer: in cluster mode redis-cli may print a `-> Redirected to slot` line first.
+          set -uo pipefail
+          # The whole answer, stdout and stderr together, and never only its last line: redis-cli writes an
+          # error reply to stderr and may exit non-zero on it, and in cluster mode it may print a
+          # `-> Redirected to slot` line first. Each check reads the full text and prints it when it fails.
           cli() {
             docker run --rm --network host -e REDISCLI_AUTH="$CI_REDIS_USER_PASSWORD" "$REDIS_CI_IMAGE" \
-              redis-cli -c -p "$((REDIS_CI_BASE + 1))" --user qpanel_dev --no-auth-warning "$@" 2>&1 | tail -n 1
+              redis-cli -c -p "$((REDIS_CI_BASE + 1))" --user qpanel_dev --no-auth-warning "$@" 2>&1
+          }
+          failed=0
+          check() {
+            local what=$1 pattern=$2 out
+            shift 2
+            out="$(cli "$@")"
+            if grep -qE -- "$pattern" <<< "$out"; then
+              echo "ok    $what"
+            else
+              echo "FAIL  $what" >&2
+              printf '      got: %s\n' "$out" >&2
+              failed=1
+            fi
           }
           # A hash-tagged key under the prefix: the slot may live on any of the three masters, and -c follows
           # the redirect the way a cluster client does.
-          [ "$(cli SET 'qpanel_dev:{family:1}:refresh' 1)" = OK ]
-          [ "$(cli GET 'qpanel_dev:{family:1}:refresh')" = 1 ]
-          # Another project's key is refused. The answer is captured first: redis-cli may exit non-zero on an
-          # error reply, and under pipefail that would fail `cli … | grep` even when the reply is NOPERM.
-          denied="$(cli GET 'other_project:key' || true)"
-          case "$denied" in
-            *NOPERM*) echo 'ok    a key outside qpanel_dev:* is refused' ;;
-            *)
-              echo 'FAIL  a key outside qpanel_dev:* was not refused' >&2
-              echo "      got: $denied" >&2
-              exit 1
-              ;;
-          esac
+          check 'SET of a key inside qpanel_dev:*' '^OK$' SET 'qpanel_dev:{family:1}:refresh' 1
+          check 'GET of that key, through the cluster' '^1$' GET 'qpanel_dev:{family:1}:refresh'
+          # Another project's key is refused.
+          check 'a key outside qpanel_dev:* is refused' 'NOPERM' GET 'other_project:key'
+          exit "$failed"
 
       # ---------------------------------------------------------------------------------------
       # The package gates. They need a package.json, which this repo does not have yet.
