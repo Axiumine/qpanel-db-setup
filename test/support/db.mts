@@ -24,15 +24,51 @@ export async function succeeds(run: Promise<{ error?: unknown }>): Promise<void>
   if (error !== undefined) throw error instanceof Error ? error : new Error(inspect(error))
 }
 
-/** Back to a database with no migration applied (the bookkeeping tables stay, empty). */
+/** Back to a database with no migration applied, through the migrations' own `down` (the bookkeeping tables stay, empty). */
 export async function revertAll(migrator: Migrator): Promise<void> {
   await succeeds(migrator.migrateTo(NO_MIGRATIONS))
 }
 
+/**
+ * The test database back to what `sql/bootstrap.sql` leaves, whatever state an earlier run left it in: every table,
+ * view, sequence, function and type of schema `qpanel` that is not part of an extension is dropped, Kysely's two
+ * bookkeeping tables included, and Kysely creates those two again, empty. Every integration file starts from here.
+ *
+ * ⚠️ Not `revertAll`: Stryker runs these files against mutants, and a mutant can leave the database where no `down`
+ * gets out of it, e.g. a `down` that keeps an enum while Kysely records it as reverted, or the CLI test recording the
+ * fixture folder's names. A suite that started from `migrateTo(NO_MIGRATIONS)` then failed on every later run. The
+ * `down` migrations are still proven, one by one, in migrations.test.mts. This file only ever opens the test
+ * database (`DATABASE_MIGRATOR_URL_TEST`).
+ */
+export async function resetTestDatabase(db: Kysely<unknown>): Promise<void> {
+  const { rows } = await sql<{ statement: string }>`
+    SELECT format('DROP %s IF EXISTS %I.%I CASCADE',
+             CASE c.relkind WHEN 'v' THEN 'VIEW' WHEN 'm' THEN 'MATERIALIZED VIEW' WHEN 'S' THEN 'SEQUENCE' ELSE 'TABLE' END,
+             n.nspname, c.relname) AS statement, 1 AS pass
+    FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = 'qpanel' AND c.relkind IN ('r', 'p', 'v', 'm', 'S')
+      AND NOT EXISTS (SELECT FROM pg_depend d WHERE d.classid = 'pg_class'::regclass AND d.objid = c.oid AND d.deptype IN ('e', 'a', 'i'))
+    UNION ALL
+    SELECT format('DROP FUNCTION IF EXISTS %s CASCADE', p.oid::regprocedure), 2
+    FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+    WHERE n.nspname = 'qpanel'
+      AND NOT EXISTS (SELECT FROM pg_depend d WHERE d.classid = 'pg_proc'::regclass AND d.objid = p.oid AND d.deptype = 'e')
+    UNION ALL
+    SELECT format('DROP TYPE IF EXISTS %I.%I CASCADE', n.nspname, t.typname), 3
+    FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace
+    WHERE n.nspname = 'qpanel' AND t.typtype IN ('e', 'd')
+      AND NOT EXISTS (SELECT FROM pg_depend d WHERE d.classid = 'pg_type'::regclass AND d.objid = t.oid AND d.deptype = 'e')
+    ORDER BY pass
+  `.execute(db)
+  for (const { statement } of rows) await sql.raw(statement).execute(db)
+  // Kysely creates its two tables again, so they carry the default privileges of a database nothing was applied to.
+  await succeeds(createMigrator(db).migrateTo(NO_MIGRATIONS))
+}
+
 /** A fresh schema: everything reverted, then everything applied. */
 export async function rebuild(db: Kysely<unknown>): Promise<Migrator> {
+  await resetTestDatabase(db)
   const migrator = createMigrator(db)
-  await revertAll(migrator)
   await succeeds(migrator.migrateToLatest())
   return migrator
 }

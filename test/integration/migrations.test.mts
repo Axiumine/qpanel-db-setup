@@ -4,7 +4,7 @@ import type { Migrator } from 'kysely/migration'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { createMigrator } from '../../src/migrator.mts'
-import { describeSchema, openMigratorDatabase, revertAll, succeeds } from '../support/db.mts'
+import { describeSchema, openMigratorDatabase, resetTestDatabase, revertAll, succeeds } from '../support/db.mts'
 
 // What describeSchema reports with no migration applied: Kysely's two bookkeeping tables, which it creates
 // before the first migration and to which bootstrap.sql's default privileges give the app role its four.
@@ -19,7 +19,7 @@ let migrator: Migrator
 beforeAll(async () => {
   db = openMigratorDatabase()
   migrator = createMigrator(db)
-  await revertAll(migrator)
+  await resetTestDatabase(db)
 })
 
 afterAll(async () => {

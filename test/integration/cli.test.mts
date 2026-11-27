@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { main } from '../../src/cli.mts'
 import { createMigrator } from '../../src/migrator.mts'
-import { openMigratorDatabase, revertAll } from '../support/db.mts'
+import { openMigratorDatabase, resetTestDatabase } from '../support/db.mts'
 import { requireEnv } from '../support/env.mts'
 
 const url = (): string => requireEnv('DATABASE_MIGRATOR_URL_TEST')
@@ -33,7 +33,7 @@ beforeAll(async () => {
   try {
     const migrator = createMigrator(db)
     names = (await migrator.getMigrations()).map((migration) => migration.name)
-    await revertAll(migrator)
+    await resetTestDatabase(db)
     role = (await sql<{ role: string }>`SELECT current_user AS role`.execute(db)).rows[0]?.role ?? ''
   } finally {
     await db.destroy()
