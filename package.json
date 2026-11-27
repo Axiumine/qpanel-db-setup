@@ -1,0 +1,50 @@
+{
+  "name": "qpanel-db-setup",
+  "version": "1.0.0",
+  "private": true,
+  "description": "qPanel PostgreSQL migrations and the runner that applies them",
+  "type": "module",
+  "engines": {
+    "node": "^26.13.1"
+  },
+  "packageManager": "yarn@4.18.1",
+  "scripts": {
+    "migrate:up": "node src/bin.mts up",
+    "migrate:down": "node src/bin.mts down",
+    "migrate:status": "node src/bin.mts status",
+    "migrate:create": "node src/bin.mts create",
+    "lint": "eslint --fix . && prettier --write .",
+    "lint:check": "eslint . && prettier --check .",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run",
+    "test:unit": "vitest run test/unit",
+    "test:cov": "vitest run --coverage && node scripts/coverage-audit.mjs",
+    "test:mutation": "stryker run",
+    "semgrep": "semgrep scan --metrics=off --disable-version-check --scan-unknown-extensions --config semgrep/ $(find src migrations scripts test -type f \\( -name '*.mts' -o -name '*.cts' -o -name '*.ts' -o -name '*.mjs' -o -name '*.cjs' -o -name '*.js' \\))",
+    "semgrep:ci": "semgrep scan --metrics=off --disable-version-check --scan-unknown-extensions --error --sarif --output semgrep.sarif --config semgrep/ $(find src migrations scripts test -type f \\( -name '*.mts' -o -name '*.cts' -o -name '*.ts' -o -name '*.mjs' -o -name '*.cjs' -o -name '*.js' \\))",
+    "qodana": "./qodana.sh",
+    "hooks:install": "git rev-parse --git-dir > /dev/null 2>&1 && git config core.hooksPath .githooks || true",
+    "postinstall": "yarn run hooks:install"
+  },
+  "dependencies": {
+    "kysely": "^0.29.9",
+    "pg": "^8.23.1"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@stryker-mutator/core": "^10.1.1",
+    "@stryker-mutator/vitest-runner": "^10.1.1",
+    "@types/node": "^26.6.11",
+    "@types/pg": "^8.23.1",
+    "@vitest/coverage-v8": "^5.1.2",
+    "eslint": "^10.15.0",
+    "eslint-config-prettier": "^10.1.9",
+    "eslint-plugin-simple-import-sort": "^14.0.0",
+    "globals": "^17.14.0",
+    "prettier": "^3.10.1",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.74.0",
+    "vite": "^8.4.0",
+    "vitest": "^5.1.2"
+  }
+}

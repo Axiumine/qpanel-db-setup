@@ -1,0 +1,40 @@
+# qPanel's own Semgrep rules for qpanel-db-setup. The registry packs (p/typescript, p/secrets) are vendored
+# next to this file in vendor/, and the yarn scripts load the whole directory with `--config semgrep/`.
+#
+# This repo is a migration runner and the migrations themselves, not a service on the auth boundary, so
+# most of qPanel's rules do not apply here. Two do:
+#   - a connection URL or a password never reaches a log or an error message (the runner holds the
+#     migrator's URL, which owns every table), and
+#   - the database never sees a key: ADR-007 bans the server-side crypto extension, and the migrations are
+#     the one place that could quietly add it.
+rules:
+  - id: qpanel-no-log-database-secret
+    languages: [javascript, typescript]
+    severity: ERROR
+    message: >-
+      Do not log a connection URL, a password, a token or a key. The migrator's URL carries the password of the role that owns every table, and bin.mts and cli.mts print only the role name and the migration names. Print the NAME of a variable, never its value.
+    metadata:
+      category: security
+      confidence: MEDIUM
+    # metavariable-regex is anchored at the start of the matched text, hence the leading `.*`.
+    patterns:
+      - pattern-either:
+          - pattern: console.$M(..., $ARG, ...)
+          - patterns:
+              - pattern: $L.$M(..., $ARG, ...)
+              - metavariable-regex:
+                  metavariable: $L
+                  regex: (?i)^(logger|log)$
+      - metavariable-regex:
+          metavariable: $ARG
+          regex: (?i).*(database_(migrator_)?url|connectionstring|password|passwd|secret|token|master_?key)
+
+  - id: qpanel-no-server-side-crypto
+    languages: [generic]
+    severity: ERROR
+    message: >-
+      The database must never see a key or a plaintext secret (ADR-007): secrets are encrypted in the application and stored as ciphertext. Do not add the server-side crypto extension, and do not call its functions from a migration.
+    metadata:
+      category: security
+      confidence: HIGH
+    pattern-regex: (?i)\bpgcrypto\b|\b(pgp_sym_(en|de)crypt|gen_salt|crypt)\s*\(

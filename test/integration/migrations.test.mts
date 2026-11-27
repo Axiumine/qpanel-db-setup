@@ -1,0 +1,104 @@
+import type { Kysely } from 'kysely'
+import { sql } from 'kysely'
+import type { Migrator } from 'kysely/migration'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+
+import { createMigrator } from '../../src/migrator.mts'
+import { describeSchema, openMigratorDatabase, revertAll, succeeds } from '../support/db.mts'
+
+// What describeSchema reports with no migration applied: Kysely's two bookkeeping tables, which it creates
+// before the first migration and to which bootstrap.sql's default privileges give the app role its four.
+const NOTHING_APPLIED = [
+  'app role on kysely_migration: DELETE, INSERT, SELECT, UPDATE',
+  'app role on kysely_migration_lock: DELETE, INSERT, SELECT, UPDATE'
+]
+
+let db: Kysely<unknown>
+let migrator: Migrator
+
+beforeAll(async () => {
+  db = openMigratorDatabase()
+  migrator = createMigrator(db)
+  await revertAll(migrator)
+})
+
+afterAll(async () => {
+  await db.destroy()
+})
+
+describe('the migrations, one at a time, against a real PostgreSQL', () => {
+  it('each one changes the schema going up, and going down restores exactly what was there before', async () => {
+    const names = (await migrator.getMigrations()).map((migration) => migration.name)
+    expect(names.length).toBeGreaterThan(0)
+
+    const before = await describeSchema(db)
+    expect(before).toEqual(NOTHING_APPLIED)
+
+    const states = [before]
+    for (const name of names) {
+      await succeeds(migrator.migrateTo(name))
+      states.push(await describeSchema(db))
+    }
+
+    // Going up changed something at every step, so none of them is an empty migration.
+    for (let step = 1; step < states.length; step += 1) {
+      expect(states[step], `${names[step - 1] ?? ''} left the schema as it was`).not.toEqual(states[step - 1])
+    }
+
+    // Going down, one migration at a time, restores the state that preceded it.
+    for (let step = names.length - 1; step >= 0; step -= 1) {
+      await succeeds(migrator.migrateDown())
+      expect(await describeSchema(db), `reverting ${names[step] ?? ''}`).toEqual(states[step])
+    }
+  })
+
+  it('applies every migration, reverts every one, and applies them again to the same schema', async () => {
+    await succeeds(migrator.migrateToLatest())
+    const first = await describeSchema(db)
+
+    await revertAll(migrator)
+    expect(await describeSchema(db)).toEqual(NOTHING_APPLIED)
+
+    await succeeds(migrator.migrateToLatest())
+    expect(await describeSchema(db)).toEqual(first)
+  })
+
+  it('has nothing left to apply, and nothing to revert once everything is reverted', async () => {
+    const latest = await migrator.migrateToLatest()
+    expect(latest.error).toBeUndefined()
+    expect(latest.results).toEqual([])
+
+    await revertAll(migrator)
+    const down = await migrator.migrateDown()
+    expect(down.error).toBeUndefined()
+    expect(down.results).toEqual([])
+
+    await succeeds(migrator.migrateToLatest())
+  })
+
+  it('records every applied migration in qpanel.kysely_migration, and nothing else is a bookkeeping table', async () => {
+    const names = (await migrator.getMigrations()).map((migration) => migration.name)
+    const { rows } = await sql<{ name: string }>`SELECT name FROM qpanel.kysely_migration ORDER BY name`.execute(db)
+    const tables = await sql<{ tablename: string }>`
+      SELECT tablename FROM pg_tables WHERE schemaname = 'qpanel' AND tablename LIKE 'kysely\_%' ORDER BY tablename
+    `.execute(db)
+
+    expect(rows.map((row) => row.name)).toEqual(names)
+    expect(tables.rows.map((row) => row.tablename)).toEqual(['kysely_migration', 'kysely_migration_lock'])
+  })
+
+  it('leaves the schema as the committed snapshot says (test/__snapshots__/schema.txt)', async () => {
+    await expect((await describeSchema(db)).join('\n') + '\n').toMatchFileSnapshot('../__snapshots__/schema.txt')
+  })
+
+  it('creates nothing outside the qpanel schema and no extension besides citext and plpgsql', async () => {
+    const outside = await sql<{ relname: string }>`
+      SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+      WHERE n.nspname = 'public' AND c.relkind IN ('r', 'v', 'm', 'S', 'i')
+    `.execute(db)
+    const extensions = await sql<{ extname: string }>`SELECT extname FROM pg_extension ORDER BY extname`.execute(db)
+
+    expect(outside.rows).toEqual([])
+    expect(extensions.rows.map((row) => row.extname)).toEqual(['citext', 'plpgsql'])
+  })
+})

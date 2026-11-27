@@ -1,0 +1,271 @@
+app role on admin: DELETE, INSERT, SELECT, UPDATE
+app role on app_database: DELETE, INSERT, SELECT, UPDATE
+app role on app_database_user: DELETE, INSERT, SELECT, UPDATE
+app role on audit_event: INSERT, SELECT
+app role on client: DELETE, INSERT, SELECT, UPDATE
+app role on client_note: DELETE, INSERT, SELECT, UPDATE
+app role on datacenter: DELETE, INSERT, SELECT, UPDATE
+app role on db_account: DELETE, INSERT, SELECT, UPDATE
+app role on db_instance: DELETE, INSERT, SELECT, UPDATE
+app role on db_instance_node: DELETE, INSERT, SELECT, UPDATE
+app role on domain: DELETE, INSERT, SELECT, UPDATE
+app role on kysely_migration: none
+app role on kysely_migration_lock: none
+app role on registrar: DELETE, INSERT, SELECT, UPDATE
+app role on secret: DELETE, INSERT, SELECT, UPDATE
+app role on service: DELETE, INSERT, SELECT, UPDATE
+app role on subdomain: DELETE, INSERT, SELECT, UPDATE
+app role on subdomain_app_database: DELETE, INSERT, SELECT, UPDATE
+column admin.created_at: timestamp with time zone, not null, default now()
+column admin.email: citext, not null
+column admin.id: smallint, not null, default 1
+column admin.password_changed_at: timestamp with time zone, not null, default now()
+column admin.password_hash: text, not null
+column admin.updated_at: timestamp with time zone, not null, default now()
+column app_database.created_at: timestamp with time zone, not null, default now()
+column app_database.id: uuid, not null, default uuidv7()
+column app_database.id_db_instance: uuid, not null
+column app_database.name: text, not null
+column app_database.updated_at: timestamp with time zone, not null, default now()
+column app_database_user.created_at: timestamp with time zone, not null, default now()
+column app_database_user.host_pattern: text, null, default '%'::text
+column app_database_user.id: uuid, not null, default uuidv7()
+column app_database_user.id_app_database: uuid, not null
+column app_database_user.id_secret: uuid, null
+column app_database_user.notes: text, null
+column app_database_user.roles: text[], not null, default '{}'::text[]
+column app_database_user.updated_at: timestamp with time zone, not null, default now()
+column app_database_user.username: text, not null
+column audit_event.action: text, not null
+column audit_event.detail: jsonb, not null, default '{}'::jsonb
+column audit_event.entity_id: text, null
+column audit_event.entity_type: text, null
+column audit_event.id: bigint, not null, identity a
+column audit_event.ip: inet, null
+column audit_event.occurred_at: timestamp with time zone, not null, default now()
+column audit_event.user_agent: text, null
+column client.address_line: text, null
+column client.archived_at: timestamp with time zone, null
+column client.billing_address_line: text, null
+column client.billing_city: text, null
+column client.billing_country_code: character(2), null
+column client.billing_email: text, null
+column client.billing_postal_code: text, null
+column client.billing_province: text, null
+column client.city: text, null
+column client.contact_email: text, null
+column client.contact_name: text, null
+column client.contact_phone: text, null
+column client.country_code: character(2), null
+column client.created_at: timestamp with time zone, not null, default now()
+column client.email: text, null
+column client.iban: text, null
+column client.id: uuid, not null, default uuidv7()
+column client.legal_name: text, not null
+column client.pec: text, null
+column client.phone: text, null
+column client.postal_code: text, null
+column client.province: text, null
+column client.sdi_code: text, null
+column client.tax_code: text, null
+column client.trading_name: text, null
+column client.updated_at: timestamp with time zone, not null, default now()
+column client.vat_number: text, null
+column client_note.body: text, not null
+column client_note.created_at: timestamp with time zone, not null, default now()
+column client_note.id: uuid, not null, default uuidv7()
+column client_note.id_client: uuid, not null
+column client_note.updated_at: timestamp with time zone, not null, default now()
+column datacenter.created_at: timestamp with time zone, not null, default now()
+column datacenter.id: uuid, not null, default uuidv7()
+column datacenter.name: text, not null
+column datacenter.notes: text, null
+column datacenter.provider: text, null
+column datacenter.region: text, null
+column datacenter.updated_at: timestamp with time zone, not null, default now()
+column db_account.auth_database: text, null
+column db_account.created_at: timestamp with time zone, not null, default now()
+column db_account.host_pattern: text, null, default '%'::text
+column db_account.id: uuid, not null, default uuidv7()
+column db_account.id_db_instance: uuid, not null
+column db_account.id_secret: uuid, null
+column db_account.notes: text, null
+column db_account.roles: text[], not null, default '{}'::text[]
+column db_account.updated_at: timestamp with time zone, not null, default now()
+column db_account.username: text, not null
+column db_instance.created_at: timestamp with time zone, not null, default now()
+column db_instance.engine: db_engine, not null
+column db_instance.environment: environment, null
+column db_instance.id: uuid, not null, default uuidv7()
+column db_instance.name: text, not null
+column db_instance.notes: text, null
+column db_instance.params: jsonb, not null, default '{}'::jsonb
+column db_instance.replica_set_name: text, null
+column db_instance.srv_host: text, null
+column db_instance.tls: boolean, not null, default false
+column db_instance.topology: db_topology, not null
+column db_instance.updated_at: timestamp with time zone, not null, default now()
+column db_instance.version: text, null
+column db_instance_node.created_at: timestamp with time zone, not null, default now()
+column db_instance_node.host: text, not null
+column db_instance_node.id: uuid, not null, default uuidv7()
+column db_instance_node.id_datacenter: uuid, not null
+column db_instance_node.id_db_instance: uuid, not null
+column db_instance_node.node_role: text, null
+column db_instance_node.port: integer, not null
+column db_instance_node.position: integer, not null, default 0
+column db_instance_node.updated_at: timestamp with time zone, not null, default now()
+column domain.annual_fee_cents: integer, not null
+column domain.auto_renew: boolean, not null, default false
+column domain.created_at: timestamp with time zone, not null, default now()
+column domain.currency: character(3), not null, default 'EUR'::bpchar
+column domain.expires_on: date, not null
+column domain.id: uuid, not null, default uuidv7()
+column domain.id_client: uuid, not null
+column domain.id_registrar: uuid, not null
+column domain.name: citext, not null
+column domain.notes: text, null
+column domain.updated_at: timestamp with time zone, not null, default now()
+column registrar.created_at: timestamp with time zone, not null, default now()
+column registrar.icon_bytes: bytea, null
+column registrar.icon_mime: text, null
+column registrar.id: uuid, not null, default uuidv7()
+column registrar.name: text, not null
+column registrar.updated_at: timestamp with time zone, not null, default now()
+column registrar.website_url: text, null
+column secret.auth_tag: bytea, not null
+column secret.ciphertext: bytea, not null
+column secret.created_at: timestamp with time zone, not null, default now()
+column secret.id: uuid, not null, default uuidv7()
+column secret.iv: bytea, not null
+column secret.key_version: integer, not null
+column secret.purpose: text, not null
+column secret.rotated_at: timestamp with time zone, null
+column secret.updated_at: timestamp with time zone, not null, default now()
+column secret.wrapped_dek: bytea, not null
+column service.created_at: timestamp with time zone, not null, default now()
+column service.id: uuid, not null, default uuidv7()
+column service.id_subdomain: uuid, not null
+column service.name: text, not null
+column service.notes: text, null
+column service.port: integer, null
+column service.updated_at: timestamp with time zone, not null, default now()
+column subdomain.created_at: timestamp with time zone, not null, default now()
+column subdomain.environment: environment, null
+column subdomain.id: uuid, not null, default uuidv7()
+column subdomain.id_domain: uuid, not null
+column subdomain.label: text, not null
+column subdomain.notes: text, null
+column subdomain.updated_at: timestamp with time zone, not null, default now()
+column subdomain_app_database.created_at: timestamp with time zone, not null, default now()
+column subdomain_app_database.id_app_database_user: uuid, not null
+column subdomain_app_database.id_subdomain: uuid, not null
+column subdomain_app_database.updated_at: timestamp with time zone, not null, default now()
+constraint admin.admin_email_unique: UNIQUE (email)
+constraint admin.admin_pkey: PRIMARY KEY (id)
+constraint admin.admin_singleton: CHECK ((id = 1))
+constraint app_database.app_database_id_db_instance_name_unique: UNIQUE (id_db_instance, name)
+constraint app_database.app_database_pkey: PRIMARY KEY (id)
+constraint app_database.id_db_instance: FOREIGN KEY (id_db_instance) REFERENCES db_instance(id) ON DELETE RESTRICT
+constraint app_database_user.app_database_user_id_app_database_username_unique: UNIQUE (id_app_database, username)
+constraint app_database_user.app_database_user_id_secret_unique: UNIQUE (id_secret)
+constraint app_database_user.app_database_user_pkey: PRIMARY KEY (id)
+constraint app_database_user.id_app_database: FOREIGN KEY (id_app_database) REFERENCES app_database(id) ON DELETE CASCADE
+constraint app_database_user.id_secret: FOREIGN KEY (id_secret) REFERENCES secret(id) ON DELETE RESTRICT
+constraint audit_event.audit_event_pkey: PRIMARY KEY (id)
+constraint client.client_billing_country_code_format: CHECK ((billing_country_code ~ '^[A-Z]{2}$'::text))
+constraint client.client_country_code_format: CHECK ((country_code ~ '^[A-Z]{2}$'::text))
+constraint client.client_pkey: PRIMARY KEY (id)
+constraint client_note.client_note_pkey: PRIMARY KEY (id)
+constraint client_note.id_client: FOREIGN KEY (id_client) REFERENCES client(id) ON DELETE CASCADE
+constraint datacenter.datacenter_name_unique: UNIQUE (name)
+constraint datacenter.datacenter_pkey: PRIMARY KEY (id)
+constraint db_account.db_account_id_secret_unique: UNIQUE (id_secret)
+constraint db_account.db_account_pkey: PRIMARY KEY (id)
+constraint db_account.id_db_instance: FOREIGN KEY (id_db_instance) REFERENCES db_instance(id) ON DELETE CASCADE
+constraint db_account.id_secret: FOREIGN KEY (id_secret) REFERENCES secret(id) ON DELETE RESTRICT
+constraint db_instance.db_instance_name_unique: UNIQUE (name)
+constraint db_instance.db_instance_pkey: PRIMARY KEY (id)
+constraint db_instance_node.db_instance_node_pkey: PRIMARY KEY (id)
+constraint db_instance_node.db_instance_node_port_range: CHECK (((port >= 1) AND (port <= 65535)))
+constraint db_instance_node.id_datacenter: FOREIGN KEY (id_datacenter) REFERENCES datacenter(id) ON DELETE RESTRICT
+constraint db_instance_node.id_db_instance: FOREIGN KEY (id_db_instance) REFERENCES db_instance(id) ON DELETE CASCADE
+constraint domain.domain_annual_fee_cents_not_negative: CHECK ((annual_fee_cents >= 0))
+constraint domain.domain_currency_format: CHECK ((currency ~ '^[A-Z]{3}$'::text))
+constraint domain.domain_name_lower_case: CHECK (((name)::text = lower((name)::text)))
+constraint domain.domain_name_unique: UNIQUE (name)
+constraint domain.domain_pkey: PRIMARY KEY (id)
+constraint domain.id_client: FOREIGN KEY (id_client) REFERENCES client(id) ON DELETE RESTRICT
+constraint domain.id_registrar: FOREIGN KEY (id_registrar) REFERENCES registrar(id) ON DELETE RESTRICT
+constraint registrar.registrar_icon_both_or_none: CHECK (((icon_mime IS NULL) = (icon_bytes IS NULL)))
+constraint registrar.registrar_icon_mime_allowed: CHECK ((icon_mime = ANY (ARRAY['image/png'::text, 'image/jpeg'::text, 'image/webp'::text])))
+constraint registrar.registrar_icon_size_limit: CHECK ((octet_length(icon_bytes) <= 131072))
+constraint registrar.registrar_name_unique: UNIQUE (name)
+constraint registrar.registrar_pkey: PRIMARY KEY (id)
+constraint secret.secret_pkey: PRIMARY KEY (id)
+constraint service.id_subdomain: FOREIGN KEY (id_subdomain) REFERENCES subdomain(id) ON DELETE CASCADE
+constraint service.service_id_subdomain_name_unique: UNIQUE (id_subdomain, name)
+constraint service.service_pkey: PRIMARY KEY (id)
+constraint service.service_port_range: CHECK (((port >= 1) AND (port <= 65535)))
+constraint subdomain.id_domain: FOREIGN KEY (id_domain) REFERENCES domain(id) ON DELETE CASCADE
+constraint subdomain.subdomain_id_domain_label_unique: UNIQUE (id_domain, label)
+constraint subdomain.subdomain_pkey: PRIMARY KEY (id)
+constraint subdomain_app_database.id_app_database_user: FOREIGN KEY (id_app_database_user) REFERENCES app_database_user(id) ON DELETE CASCADE
+constraint subdomain_app_database.id_subdomain: FOREIGN KEY (id_subdomain) REFERENCES subdomain(id) ON DELETE CASCADE
+constraint subdomain_app_database.subdomain_app_database_pkey: PRIMARY KEY (id_subdomain, id_app_database_user)
+enum db_engine: mongodb, redis, postgres, mysql
+enum db_topology: standalone, replica_set, sharded, cluster, sentinel
+enum environment: development, testing, staging, production
+function delete_owned_secret: CREATE OR REPLACE FUNCTION qpanel.delete_owned_secret() RETURNS trigger LANGUAGE plpgsql AS $function$ BEGIN DELETE FROM qpanel.secret WHERE id = OLD.id_secret; RETURN NULL; END $function$ 
+function set_updated_at: CREATE OR REPLACE FUNCTION qpanel.set_updated_at() RETURNS trigger LANGUAGE plpgsql AS $function$ BEGIN NEW.updated_at := now(); RETURN NEW; END $function$ 
+index admin_email_unique: CREATE UNIQUE INDEX admin_email_unique ON qpanel.admin USING btree (email)
+index admin_pkey: CREATE UNIQUE INDEX admin_pkey ON qpanel.admin USING btree (id)
+index app_database_id_db_instance_name_unique: CREATE UNIQUE INDEX app_database_id_db_instance_name_unique ON qpanel.app_database USING btree (id_db_instance, name)
+index app_database_pkey: CREATE UNIQUE INDEX app_database_pkey ON qpanel.app_database USING btree (id)
+index app_database_user_id_app_database_username_unique: CREATE UNIQUE INDEX app_database_user_id_app_database_username_unique ON qpanel.app_database_user USING btree (id_app_database, username)
+index app_database_user_id_secret_unique: CREATE UNIQUE INDEX app_database_user_id_secret_unique ON qpanel.app_database_user USING btree (id_secret)
+index app_database_user_pkey: CREATE UNIQUE INDEX app_database_user_pkey ON qpanel.app_database_user USING btree (id)
+index audit_event_pkey: CREATE UNIQUE INDEX audit_event_pkey ON qpanel.audit_event USING btree (id)
+index client_note_id_client_created_at_idx: CREATE INDEX client_note_id_client_created_at_idx ON qpanel.client_note USING btree (id_client, created_at DESC)
+index client_note_pkey: CREATE UNIQUE INDEX client_note_pkey ON qpanel.client_note USING btree (id)
+index client_pkey: CREATE UNIQUE INDEX client_pkey ON qpanel.client USING btree (id)
+index datacenter_name_unique: CREATE UNIQUE INDEX datacenter_name_unique ON qpanel.datacenter USING btree (name)
+index datacenter_pkey: CREATE UNIQUE INDEX datacenter_pkey ON qpanel.datacenter USING btree (id)
+index db_account_id_db_instance_idx: CREATE INDEX db_account_id_db_instance_idx ON qpanel.db_account USING btree (id_db_instance)
+index db_account_id_secret_unique: CREATE UNIQUE INDEX db_account_id_secret_unique ON qpanel.db_account USING btree (id_secret)
+index db_account_pkey: CREATE UNIQUE INDEX db_account_pkey ON qpanel.db_account USING btree (id)
+index db_instance_name_unique: CREATE UNIQUE INDEX db_instance_name_unique ON qpanel.db_instance USING btree (name)
+index db_instance_node_id_datacenter_idx: CREATE INDEX db_instance_node_id_datacenter_idx ON qpanel.db_instance_node USING btree (id_datacenter)
+index db_instance_node_id_db_instance_idx: CREATE INDEX db_instance_node_id_db_instance_idx ON qpanel.db_instance_node USING btree (id_db_instance)
+index db_instance_node_pkey: CREATE UNIQUE INDEX db_instance_node_pkey ON qpanel.db_instance_node USING btree (id)
+index db_instance_pkey: CREATE UNIQUE INDEX db_instance_pkey ON qpanel.db_instance USING btree (id)
+index domain_id_client_idx: CREATE INDEX domain_id_client_idx ON qpanel.domain USING btree (id_client)
+index domain_id_registrar_idx: CREATE INDEX domain_id_registrar_idx ON qpanel.domain USING btree (id_registrar)
+index domain_name_unique: CREATE UNIQUE INDEX domain_name_unique ON qpanel.domain USING btree (name)
+index domain_pkey: CREATE UNIQUE INDEX domain_pkey ON qpanel.domain USING btree (id)
+index registrar_name_unique: CREATE UNIQUE INDEX registrar_name_unique ON qpanel.registrar USING btree (name)
+index registrar_pkey: CREATE UNIQUE INDEX registrar_pkey ON qpanel.registrar USING btree (id)
+index secret_pkey: CREATE UNIQUE INDEX secret_pkey ON qpanel.secret USING btree (id)
+index service_id_subdomain_name_unique: CREATE UNIQUE INDEX service_id_subdomain_name_unique ON qpanel.service USING btree (id_subdomain, name)
+index service_pkey: CREATE UNIQUE INDEX service_pkey ON qpanel.service USING btree (id)
+index subdomain_app_database_id_app_database_user_idx: CREATE INDEX subdomain_app_database_id_app_database_user_idx ON qpanel.subdomain_app_database USING btree (id_app_database_user)
+index subdomain_app_database_pkey: CREATE UNIQUE INDEX subdomain_app_database_pkey ON qpanel.subdomain_app_database USING btree (id_subdomain, id_app_database_user)
+index subdomain_id_domain_label_unique: CREATE UNIQUE INDEX subdomain_id_domain_label_unique ON qpanel.subdomain USING btree (id_domain, label)
+index subdomain_pkey: CREATE UNIQUE INDEX subdomain_pkey ON qpanel.subdomain USING btree (id)
+trigger admin.admin_set_updated_at: CREATE TRIGGER admin_set_updated_at BEFORE UPDATE ON qpanel.admin FOR EACH ROW EXECUTE FUNCTION set_updated_at()
+trigger app_database.app_database_set_updated_at: CREATE TRIGGER app_database_set_updated_at BEFORE UPDATE ON qpanel.app_database FOR EACH ROW EXECUTE FUNCTION set_updated_at()
+trigger app_database_user.app_database_user_delete_secret: CREATE TRIGGER app_database_user_delete_secret AFTER DELETE ON qpanel.app_database_user FOR EACH ROW WHEN ((old.id_secret IS NOT NULL)) EXECUTE FUNCTION delete_owned_secret()
+trigger app_database_user.app_database_user_set_updated_at: CREATE TRIGGER app_database_user_set_updated_at BEFORE UPDATE ON qpanel.app_database_user FOR EACH ROW EXECUTE FUNCTION set_updated_at()
+trigger client.client_set_updated_at: CREATE TRIGGER client_set_updated_at BEFORE UPDATE ON qpanel.client FOR EACH ROW EXECUTE FUNCTION set_updated_at()
+trigger client_note.client_note_set_updated_at: CREATE TRIGGER client_note_set_updated_at BEFORE UPDATE ON qpanel.client_note FOR EACH ROW EXECUTE FUNCTION set_updated_at()
+trigger datacenter.datacenter_set_updated_at: CREATE TRIGGER datacenter_set_updated_at BEFORE UPDATE ON qpanel.datacenter FOR EACH ROW EXECUTE FUNCTION set_updated_at()
+trigger db_account.db_account_delete_secret: CREATE TRIGGER db_account_delete_secret AFTER DELETE ON qpanel.db_account FOR EACH ROW WHEN ((old.id_secret IS NOT NULL)) EXECUTE FUNCTION delete_owned_secret()
+trigger db_account.db_account_set_updated_at: CREATE TRIGGER db_account_set_updated_at BEFORE UPDATE ON qpanel.db_account FOR EACH ROW EXECUTE FUNCTION set_updated_at()
+trigger db_instance.db_instance_set_updated_at: CREATE TRIGGER db_instance_set_updated_at BEFORE UPDATE ON qpanel.db_instance FOR EACH ROW EXECUTE FUNCTION set_updated_at()
+trigger db_instance_node.db_instance_node_set_updated_at: CREATE TRIGGER db_instance_node_set_updated_at BEFORE UPDATE ON qpanel.db_instance_node FOR EACH ROW EXECUTE FUNCTION set_updated_at()
+trigger domain.domain_set_updated_at: CREATE TRIGGER domain_set_updated_at BEFORE UPDATE ON qpanel.domain FOR EACH ROW EXECUTE FUNCTION set_updated_at()
+trigger registrar.registrar_set_updated_at: CREATE TRIGGER registrar_set_updated_at BEFORE UPDATE ON qpanel.registrar FOR EACH ROW EXECUTE FUNCTION set_updated_at()
+trigger secret.secret_set_updated_at: CREATE TRIGGER secret_set_updated_at BEFORE UPDATE ON qpanel.secret FOR EACH ROW EXECUTE FUNCTION set_updated_at()
+trigger service.service_set_updated_at: CREATE TRIGGER service_set_updated_at BEFORE UPDATE ON qpanel.service FOR EACH ROW EXECUTE FUNCTION set_updated_at()
+trigger subdomain.subdomain_set_updated_at: CREATE TRIGGER subdomain_set_updated_at BEFORE UPDATE ON qpanel.subdomain FOR EACH ROW EXECUTE FUNCTION set_updated_at()
+trigger subdomain_app_database.subdomain_app_database_set_updated_at: CREATE TRIGGER subdomain_app_database_set_updated_at BEFORE UPDATE ON qpanel.subdomain_app_database FOR EACH ROW EXECUTE FUNCTION set_updated_at()

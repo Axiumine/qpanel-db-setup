@@ -1,0 +1,879 @@
+import type { Kysely, RawBuilder } from 'kysely'
+import { sql } from 'kysely'
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+
+import { emptyTables, openAppDatabase, openMigratorDatabase, rebuild } from '../support/db.mts'
+
+// What the schema DOES, against a real PostgreSQL: the rules a row cannot break, what a delete takes with
+// it or refuses, and what the app role may and may not do. test/integration/migrations.test.mts proves
+// what the schema IS (every column, constraint and index, committed as a snapshot); this file proves the
+// rules work. SQLSTATE codes: 23502 not null, 23503 foreign key (a parent that does not exist), 23001 restrict (a parent that is still in use), 23505 unique, 23514 check, 42501
+// insufficient privilege, 22P02 invalid input, 428C9 generated always.
+
+let db: Kysely<unknown>
+let app: Kysely<unknown>
+
+beforeAll(async () => {
+  db = openMigratorDatabase()
+  app = openAppDatabase()
+  await rebuild(db)
+})
+
+afterAll(async () => {
+  await app.destroy()
+  await db.destroy()
+})
+
+beforeEach(async () => {
+  await emptyTables(db)
+})
+
+/** The only row of a query, which must exist. */
+async function one<Row>(query: RawBuilder<Row>, on: Kysely<unknown> = db): Promise<Row> {
+  const { rows } = await query.execute(on)
+  const [row] = rows
+  if (row === undefined) throw new Error('the query returned no row')
+  return row
+}
+
+async function count(table: string, where: RawBuilder<unknown> = sql`true`): Promise<number> {
+  const { n } = await one(sql<{ n: string }>`SELECT count(*) AS n FROM ${sql.table(`qpanel.${table}`)} WHERE ${where}`)
+  return Number(n)
+}
+
+/** The statement must fail with this SQLSTATE and, when given, this constraint. */
+async function rejected(run: RawBuilder<unknown>, code: string, constraint?: string, on: Kysely<unknown> = db): Promise<void> {
+  const error = await run.execute(on).then(
+    () => undefined,
+    (caught: unknown) => caught
+  )
+  expect(error, 'the statement was accepted').toBeDefined()
+  expect(error).toMatchObject(constraint === undefined ? { code } : { code, constraint })
+}
+
+async function accepted(run: RawBuilder<unknown>, on: Kysely<unknown> = db): Promise<void> {
+  await run.execute(on)
+}
+
+// Fixtures: the smallest valid row of each table, built bottom-up.
+const id = async (query: RawBuilder<{ id: string }>): Promise<string> => (await one(query)).id
+
+const registrar = (name = 'Registrar One'): Promise<string> =>
+  id(sql`INSERT INTO qpanel.registrar (name) VALUES (${name}) RETURNING id`)
+const client = (name = 'Acme Srl'): Promise<string> =>
+  id(sql`INSERT INTO qpanel.client (legal_name) VALUES (${name}) RETURNING id`)
+const datacenter = (name = 'Hetzner FSN1'): Promise<string> =>
+  id(sql`INSERT INTO qpanel.datacenter (name) VALUES (${name}) RETURNING id`)
+const dbInstance = (name = 'postgres-main'): Promise<string> =>
+  id(sql`INSERT INTO qpanel.db_instance (engine, name, topology) VALUES ('postgres', ${name}, 'standalone') RETURNING id`)
+const secret = (): Promise<string> =>
+  id(sql`
+    INSERT INTO qpanel.secret (purpose, ciphertext, iv, auth_tag, wrapped_dek, key_version)
+    VALUES ('db_account', ${Buffer.from([1])}, ${Buffer.from([2])}, ${Buffer.from([3])}, ${Buffer.from([4])}, 1)
+    RETURNING id
+  `)
+
+async function domain(registrarId: string, clientId: string, name = 'example.com'): Promise<string> {
+  return id(sql`
+    INSERT INTO qpanel.domain (name, id_registrar, id_client, expires_on, annual_fee_cents)
+    VALUES (${name}, ${registrarId}, ${clientId}, '2027-01-31', 1200) RETURNING id
+  `)
+}
+
+const subdomain = (domainId: string, label = 'www'): Promise<string> =>
+  id(sql`INSERT INTO qpanel.subdomain (id_domain, label) VALUES (${domainId}, ${label}) RETURNING id`)
+
+const appDatabase = (instanceId: string, name = 'shop'): Promise<string> =>
+  id(sql`INSERT INTO qpanel.app_database (id_db_instance, name) VALUES (${instanceId}, ${name}) RETURNING id`)
+
+const dbAccount = (instanceId: string, secretId: string | null, username = 'root'): Promise<string> =>
+  id(
+    sql`INSERT INTO qpanel.db_account (id_db_instance, username, id_secret) VALUES (${instanceId}, ${username}, ${secretId}) RETURNING id`
+  )
+
+const appDatabaseUser = (appDatabaseId: string, secretId: string | null, username = 'shop_app'): Promise<string> =>
+  id(
+    sql`INSERT INTO qpanel.app_database_user (id_app_database, username, id_secret) VALUES (${appDatabaseId}, ${username}, ${secretId}) RETURNING id`
+  )
+
+describe('admin', () => {
+  it('holds one row: a second one fails, whatever its id', async () => {
+    await accepted(sql`INSERT INTO qpanel.admin (email, password_hash) VALUES ('admin@example.com', 'hash')`)
+
+    await rejected(
+      sql`INSERT INTO qpanel.admin (email, password_hash) VALUES ('second@example.com', 'hash')`,
+      '23505',
+      'admin_pkey'
+    )
+    await rejected(
+      sql`INSERT INTO qpanel.admin (id, email, password_hash) VALUES (2, 'second@example.com', 'hash')`,
+      '23514',
+      'admin_singleton'
+    )
+    expect(await count('admin')).toBe(1)
+  })
+
+  it('refuses an id other than 1 even into an empty table', async () => {
+    await rejected(
+      sql`INSERT INTO qpanel.admin (id, email, password_hash) VALUES (0, 'admin@example.com', 'hash')`,
+      '23514',
+      'admin_singleton'
+    )
+    await rejected(
+      sql`INSERT INTO qpanel.admin (id, email, password_hash) VALUES (2, 'admin@example.com', 'hash')`,
+      '23514',
+      'admin_singleton'
+    )
+  })
+
+  it('matches the email without regard to case, because it is citext', async () => {
+    await accepted(sql`INSERT INTO qpanel.admin (email, password_hash) VALUES ('Admin@Example.com', 'hash')`)
+
+    expect(await count('admin', sql`email = 'admin@EXAMPLE.COM'`)).toBe(1)
+    expect(await one(sql<{ type: string }>`SELECT pg_typeof(email)::text AS type FROM qpanel.admin`)).toEqual({ type: 'citext' })
+  })
+
+  it('requires an email and a password hash, and stamps the password change', async () => {
+    await rejected(sql`INSERT INTO qpanel.admin (password_hash) VALUES ('hash')`, '23502')
+    await rejected(sql`INSERT INTO qpanel.admin (email) VALUES ('admin@example.com')`, '23502')
+    await accepted(sql`INSERT INTO qpanel.admin (email, password_hash) VALUES ('admin@example.com', 'hash')`)
+
+    const row = await one(
+      sql<{ id: number; stamped: boolean }>`SELECT id, password_changed_at <= now() AS stamped FROM qpanel.admin`
+    )
+    expect(row).toEqual({ id: 1, stamped: true })
+  })
+})
+
+describe('the columns every table shares', () => {
+  it('gives a UUID version 7 to every table that has an id column but admin and audit_event', async () => {
+    const instance = await dbInstance()
+
+    expect(
+      await one(
+        sql<{
+          version: number
+          type: string
+        }>`SELECT uuid_extract_version(id) AS version, pg_typeof(id)::text AS type FROM qpanel.db_instance WHERE id = ${instance}`
+      )
+    ).toEqual({ version: 7, type: 'uuid' })
+  })
+
+  it('stamps created_at and updated_at, and moves only updated_at on an update', async () => {
+    const registrarId = await registrar()
+    const before = await one(
+      sql<{ created_at: Date; updated_at: Date }>`SELECT created_at, updated_at FROM qpanel.registrar WHERE id = ${registrarId}`
+    )
+    expect(before.updated_at).toEqual(before.created_at)
+
+    await accepted(sql`SELECT pg_sleep(0.05)`)
+    await accepted(sql`UPDATE qpanel.registrar SET name = 'Renamed' WHERE id = ${registrarId}`)
+
+    const after = await one(
+      sql<{ created_at: Date; updated_at: Date }>`SELECT created_at, updated_at FROM qpanel.registrar WHERE id = ${registrarId}`
+    )
+    expect(after.created_at).toEqual(before.created_at)
+    expect(after.updated_at.getTime()).toBeGreaterThan(before.updated_at.getTime())
+  })
+
+  it('has the set_updated_at trigger on every table that has an updated_at column', async () => {
+    const { rows } = await sql<{ name: string }>`
+      SELECT c.relname AS name
+      FROM pg_attribute a
+      JOIN pg_class c ON c.oid = a.attrelid
+      JOIN pg_namespace n ON n.oid = c.relnamespace
+      WHERE n.nspname = 'qpanel' AND a.attname = 'updated_at' AND c.relkind = 'r'
+        AND NOT EXISTS (
+          SELECT 1 FROM pg_trigger t
+          WHERE t.tgrelid = c.oid AND NOT t.tgisinternal AND t.tgfoid = 'qpanel.set_updated_at'::regproc
+            AND (t.tgtype & 2) = 2 AND (t.tgtype & 16) = 16
+        )
+    `.execute(db)
+
+    expect(rows).toEqual([])
+  })
+
+  it('names every foreign key after its column and gives each an index that starts with that column', async () => {
+    const { rows } = await sql<{ table_name: string; name: string; column_name: string; indexed: boolean }>`
+      SELECT c.relname AS table_name, con.conname AS name, a.attname AS column_name,
+             EXISTS (SELECT 1 FROM pg_index i WHERE i.indrelid = con.conrelid AND i.indkey[0] = con.conkey[1]) AS indexed
+      FROM pg_constraint con
+      JOIN pg_class c ON c.oid = con.conrelid
+      JOIN pg_namespace n ON n.oid = c.relnamespace
+      JOIN pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = con.conkey[1]
+      WHERE con.contype = 'f' AND n.nspname = 'qpanel' AND array_length(con.conkey, 1) = 1
+    `.execute(db)
+    const total = await sql<{ n: string }>`
+      SELECT count(*) AS n FROM pg_constraint con JOIN pg_namespace n ON n.oid = con.connamespace WHERE con.contype = 'f' AND n.nspname = 'qpanel'
+    `.execute(db)
+
+    expect(rows).toHaveLength(Number(total.rows[0]?.n))
+    expect(rows.length).toBeGreaterThanOrEqual(14)
+    expect(rows.filter((row) => row.name !== row.column_name)).toEqual([])
+    expect(rows.filter((row) => !row.indexed)).toEqual([])
+  })
+})
+
+describe('audit_event and the app role', () => {
+  const event = sql`
+    INSERT INTO qpanel.audit_event (action, entity_type, entity_id, ip, user_agent, detail)
+    VALUES ('login', 'admin', '1', '203.0.113.7', 'curl/8', '{"ok": true}')
+  `
+
+  it('lets the app role append and read events', async () => {
+    await accepted(event, app)
+
+    const row = await one(
+      sql<{
+        id: string
+        action: string
+        ip: string
+        detail: unknown
+      }>`SELECT id, action, host(ip) AS ip, detail FROM qpanel.audit_event`,
+      app
+    )
+    expect(row).toEqual({ id: '1', action: 'login', ip: '203.0.113.7', detail: { ok: true } })
+  })
+
+  it('numbers events itself: an id cannot be supplied, and the detail defaults to an empty object', async () => {
+    await rejected(sql`INSERT INTO qpanel.audit_event (id, action) VALUES (99, 'login')`, '428C9')
+    await accepted(sql`INSERT INTO qpanel.audit_event (action) VALUES ('first')`)
+    await accepted(sql`INSERT INTO qpanel.audit_event (action) VALUES ('second')`)
+
+    const { rows } = await sql<{ id: string; action: string; detail: unknown; stamped: boolean }>`
+      SELECT id, action, detail, occurred_at <= now() AS stamped FROM qpanel.audit_event ORDER BY id
+    `.execute(db)
+    expect(rows).toEqual([
+      { id: '1', action: 'first', detail: {}, stamped: true },
+      { id: '2', action: 'second', detail: {}, stamped: true }
+    ])
+  })
+
+  it('requires an action', async () => {
+    await rejected(sql`INSERT INTO qpanel.audit_event (entity_type) VALUES ('admin')`, '23502')
+  })
+
+  it('refuses the app role UPDATE, DELETE and TRUNCATE on it', async () => {
+    await accepted(event)
+
+    await rejected(sql`UPDATE qpanel.audit_event SET action = 'tampered'`, '42501', undefined, app)
+    await rejected(sql`DELETE FROM qpanel.audit_event`, '42501', undefined, app)
+    await rejected(sql`TRUNCATE qpanel.audit_event`, '42501', undefined, app)
+    expect(await count('audit_event', sql`action = 'login'`)).toBe(1)
+  })
+
+  it('keeps the app role from creating or dropping anything', async () => {
+    await rejected(sql`CREATE TABLE qpanel.stray (id integer)`, '42501', undefined, app)
+    await rejected(sql`CREATE TABLE public.stray (id integer)`, '42501', undefined, app)
+    await rejected(sql`DROP TABLE qpanel.audit_event`, '42501', undefined, app)
+    await rejected(sql`ALTER TABLE qpanel.registrar ADD COLUMN stray integer`, '42501', undefined, app)
+  })
+
+  it('keeps the app role out of the migrations bookkeeping', async () => {
+    await rejected(sql`SELECT * FROM qpanel.kysely_migration`, '42501', undefined, app)
+    await rejected(sql`DELETE FROM qpanel.kysely_migration`, '42501', undefined, app)
+    await rejected(sql`SELECT * FROM qpanel.kysely_migration_lock`, '42501', undefined, app)
+  })
+
+  it('lets the app role read and write every data table but audit_event', async () => {
+    await accepted(sql`INSERT INTO qpanel.registrar (name) VALUES ('Registrar One')`, app)
+    await accepted(sql`UPDATE qpanel.registrar SET website_url = 'https://registrar.example'`, app)
+    expect(await one(sql<{ website_url: string }>`SELECT website_url FROM qpanel.registrar`, app)).toEqual({
+      website_url: 'https://registrar.example'
+    })
+    await accepted(sql`DELETE FROM qpanel.registrar`, app)
+    expect(await count('registrar')).toBe(0)
+  })
+})
+
+describe('registrar', () => {
+  it('requires a unique name', async () => {
+    await registrar('Same')
+
+    await rejected(sql`INSERT INTO qpanel.registrar (name) VALUES ('Same')`, '23505', 'registrar_name_unique')
+    await rejected(sql`INSERT INTO qpanel.registrar (website_url) VALUES ('https://x.example')`, '23502')
+  })
+
+  it.each(['image/png', 'image/jpeg', 'image/webp'])('accepts a %s icon', async (mime) => {
+    await accepted(
+      sql`INSERT INTO qpanel.registrar (name, icon_mime, icon_bytes) VALUES (${mime}, ${mime}, ${Buffer.from([1, 2, 3])})`
+    )
+  })
+
+  it.each(['image/svg+xml', 'image/gif', 'IMAGE/PNG', 'text/html', ''])(
+    'refuses a %s icon: no SVG, no script risk',
+    async (mime) => {
+      await rejected(
+        sql`INSERT INTO qpanel.registrar (name, icon_mime, icon_bytes) VALUES ('Icon', ${mime}, ${Buffer.from([1])})`,
+        '23514',
+        'registrar_icon_mime_allowed'
+      )
+    }
+  )
+
+  it('accepts an icon of exactly 128 KB and refuses one byte more', async () => {
+    await accepted(
+      sql`INSERT INTO qpanel.registrar (name, icon_mime, icon_bytes) VALUES ('Limit', 'image/png', ${Buffer.alloc(131072)})`
+    )
+
+    await rejected(
+      sql`INSERT INTO qpanel.registrar (name, icon_mime, icon_bytes) VALUES ('Over', 'image/png', ${Buffer.alloc(131073)})`,
+      '23514',
+      'registrar_icon_size_limit'
+    )
+  })
+
+  it('has both icon columns or neither', async () => {
+    await accepted(sql`INSERT INTO qpanel.registrar (name) VALUES ('No icon')`)
+
+    await rejected(
+      sql`INSERT INTO qpanel.registrar (name, icon_mime) VALUES ('Mime only', 'image/png')`,
+      '23514',
+      'registrar_icon_both_or_none'
+    )
+    await rejected(
+      sql`INSERT INTO qpanel.registrar (name, icon_bytes) VALUES ('Bytes only', ${Buffer.from([1])})`,
+      '23514',
+      'registrar_icon_both_or_none'
+    )
+  })
+})
+
+describe('client', () => {
+  it('needs nothing but a legal name', async () => {
+    await accepted(sql`INSERT INTO qpanel.client (legal_name) VALUES ('Acme Srl')`)
+
+    await rejected(sql`INSERT INTO qpanel.client (trading_name) VALUES ('Acme')`, '23502')
+  })
+
+  it.each([
+    ['country_code', 'client_country_code_format'],
+    ['billing_country_code', 'client_billing_country_code_format']
+  ])('takes %s as two upper-case letters, or nothing', async (column, constraint) => {
+    const set = (value: string | null): RawBuilder<unknown> =>
+      sql`INSERT INTO qpanel.client (legal_name, ${sql.ref(column)}) VALUES ('Acme', ${value})`
+
+    await accepted(set('IT'))
+    await accepted(set(null))
+    for (const bad of ['it', 'It', 'I1', 'I-', ' I', 'I ']) await rejected(set(bad), '23514', constraint)
+    await rejected(set('ITA'), '22001')
+  })
+
+  it('keeps a client that holds domains: it can be archived, never deleted', async () => {
+    const clientId = await client()
+    await domain(await registrar(), clientId)
+
+    await rejected(sql`DELETE FROM qpanel.client WHERE id = ${clientId}`, '23001', 'id_client')
+    await accepted(sql`UPDATE qpanel.client SET archived_at = now() WHERE id = ${clientId}`)
+    expect(await count('client', sql`archived_at IS NOT NULL`)).toBe(1)
+  })
+
+  it('deletes a client with no domain, and its notes with it', async () => {
+    const clientId = await client()
+    await accepted(sql`INSERT INTO qpanel.client_note (id_client, body) VALUES (${clientId}, 'called on Monday')`)
+    await accepted(sql`INSERT INTO qpanel.client_note (id_client, body) VALUES (${clientId}, 'invoice sent')`)
+    expect(await count('client_note')).toBe(2)
+
+    await accepted(sql`DELETE FROM qpanel.client WHERE id = ${clientId}`)
+
+    expect(await count('client_note')).toBe(0)
+  })
+})
+
+describe('client_note', () => {
+  it('needs a client that exists and a body', async () => {
+    const clientId = await client()
+
+    await rejected(sql`INSERT INTO qpanel.client_note (id_client, body) VALUES (${clientId}, NULL)`, '23502')
+    await rejected(sql`INSERT INTO qpanel.client_note (body) VALUES ('orphan')`, '23502')
+    await rejected(sql`INSERT INTO qpanel.client_note (id_client, body) VALUES (uuidv7(), 'orphan')`, '23503', 'id_client')
+  })
+})
+
+describe('domain', () => {
+  it('stores the name in lower case and refuses any capital letter', async () => {
+    const [registrarId, clientId] = [await registrar(), await client()]
+
+    await accepted(
+      sql`INSERT INTO qpanel.domain (name, id_registrar, id_client, expires_on, annual_fee_cents) VALUES ('xn--bcher-kva.example', ${registrarId}, ${clientId}, '2027-01-31', 0)`
+    )
+
+    for (const bad of ['Example.com', 'EXAMPLE.COM', 'exAmple.com']) {
+      await rejected(
+        sql`INSERT INTO qpanel.domain (name, id_registrar, id_client, expires_on, annual_fee_cents) VALUES (${bad}, ${registrarId}, ${clientId}, '2027-01-31', 0)`,
+        '23514',
+        'domain_name_lower_case'
+      )
+    }
+  })
+
+  it('is unique, and looked up without regard to case, because the name is citext', async () => {
+    const [registrarId, clientId] = [await registrar(), await client()]
+    await domain(registrarId, clientId, 'example.com')
+
+    await rejected(
+      sql`INSERT INTO qpanel.domain (name, id_registrar, id_client, expires_on, annual_fee_cents) VALUES ('example.com', ${registrarId}, ${clientId}, '2027-01-31', 0)`,
+      '23505',
+      'domain_name_unique'
+    )
+    expect(await count('domain', sql`name = 'EXAMPLE.com'`)).toBe(1)
+    expect(await one(sql<{ type: string }>`SELECT pg_typeof(name)::text AS type FROM qpanel.domain`)).toEqual({ type: 'citext' })
+  })
+
+  it('refuses a negative annual fee and accepts zero', async () => {
+    const [registrarId, clientId] = [await registrar(), await client()]
+    const insert = (fee: number): RawBuilder<unknown> =>
+      sql`INSERT INTO qpanel.domain (name, id_registrar, id_client, expires_on, annual_fee_cents) VALUES (${`fee${String(fee + 1)}.example`}, ${registrarId}, ${clientId}, '2027-01-31', ${fee})`
+
+    await accepted(insert(0))
+    await accepted(insert(1200))
+    await rejected(insert(-1), '23514', 'domain_annual_fee_cents_not_negative')
+  })
+
+  it('defaults to EUR, no auto renewal, and takes three upper-case letters as the currency', async () => {
+    const [registrarId, clientId] = [await registrar(), await client()]
+    const domainId = await domain(registrarId, clientId)
+
+    expect(
+      await one(
+        sql<{ currency: string; auto_renew: boolean }>`SELECT currency, auto_renew FROM qpanel.domain WHERE id = ${domainId}`
+      )
+    ).toEqual({ currency: 'EUR', auto_renew: false })
+
+    const update = (currency: string): RawBuilder<unknown> =>
+      sql`UPDATE qpanel.domain SET currency = ${currency} WHERE id = ${domainId}`
+    await accepted(update('USD'))
+    for (const bad of ['eur', 'Eur', 'EU', 'E1R', 'EU1']) await rejected(update(bad), '23514', 'domain_currency_format')
+    await rejected(update('EURO'), '22001')
+    await rejected(sql`UPDATE qpanel.domain SET currency = NULL WHERE id = ${domainId}`, '23502')
+  })
+
+  it('requires an expiry date and a fee', async () => {
+    const [registrarId, clientId] = [await registrar(), await client()]
+
+    await rejected(
+      sql`INSERT INTO qpanel.domain (name, id_registrar, id_client, annual_fee_cents) VALUES ('a.example', ${registrarId}, ${clientId}, 0)`,
+      '23502'
+    )
+    await rejected(
+      sql`INSERT INTO qpanel.domain (name, id_registrar, id_client, expires_on) VALUES ('a.example', ${registrarId}, ${clientId}, '2027-01-31')`,
+      '23502'
+    )
+  })
+
+  it('refuses a registrar or a client that does not exist', async () => {
+    const [registrarId, clientId] = [await registrar(), await client()]
+
+    await rejected(
+      sql`INSERT INTO qpanel.domain (name, id_registrar, id_client, expires_on, annual_fee_cents) VALUES ('a.example', uuidv7(), ${clientId}, '2027-01-31', 0)`,
+      '23503',
+      'id_registrar'
+    )
+    await rejected(
+      sql`INSERT INTO qpanel.domain (name, id_registrar, id_client, expires_on, annual_fee_cents) VALUES ('a.example', ${registrarId}, uuidv7(), '2027-01-31', 0)`,
+      '23503',
+      'id_client'
+    )
+  })
+
+  it('keeps its registrar and its client while it exists, and releases both when it goes', async () => {
+    const [registrarId, clientId] = [await registrar(), await client()]
+    const domainId = await domain(registrarId, clientId)
+
+    await rejected(sql`DELETE FROM qpanel.registrar WHERE id = ${registrarId}`, '23001', 'id_registrar')
+    await rejected(sql`DELETE FROM qpanel.client WHERE id = ${clientId}`, '23001', 'id_client')
+
+    await accepted(sql`DELETE FROM qpanel.domain WHERE id = ${domainId}`)
+    await accepted(sql`DELETE FROM qpanel.registrar WHERE id = ${registrarId}`)
+    await accepted(sql`DELETE FROM qpanel.client WHERE id = ${clientId}`)
+  })
+})
+
+describe('subdomain and service', () => {
+  it('has a label that is unique per domain, and the same label may serve another domain', async () => {
+    const [registrarId, clientId] = [await registrar(), await client()]
+    const first = await domain(registrarId, clientId, 'one.example')
+    const second = await domain(registrarId, clientId, 'two.example')
+    await subdomain(first, 'www')
+
+    await rejected(
+      sql`INSERT INTO qpanel.subdomain (id_domain, label) VALUES (${first}, 'www')`,
+      '23505',
+      'subdomain_id_domain_label_unique'
+    )
+    await accepted(sql`INSERT INTO qpanel.subdomain (id_domain, label) VALUES (${second}, 'www')`)
+  })
+
+  it('takes an environment from the list, or none', async () => {
+    const domainId = await domain(await registrar(), await client())
+
+    for (const environment of ['development', 'testing', 'staging', 'production']) {
+      await accepted(
+        sql`INSERT INTO qpanel.subdomain (id_domain, label, environment) VALUES (${domainId}, ${environment}, ${environment})`
+      )
+    }
+    await accepted(sql`INSERT INTO qpanel.subdomain (id_domain, label) VALUES (${domainId}, 'none')`)
+    await rejected(
+      sql`INSERT INTO qpanel.subdomain (id_domain, label, environment) VALUES (${domainId}, 'bad', 'prod')`,
+      '22P02'
+    )
+    expect(await count('subdomain', sql`environment IS NULL`)).toBe(1)
+  })
+
+  it('has a service name that is unique per subdomain', async () => {
+    const [first, second] = [
+      await subdomain(await domain(await registrar(), await client())),
+      await subdomain(await domain(await registrar('Two'), await client('Two'), 'other.example'))
+    ]
+    await accepted(sql`INSERT INTO qpanel.service (id_subdomain, name) VALUES (${first}, 'web')`)
+
+    await rejected(
+      sql`INSERT INTO qpanel.service (id_subdomain, name) VALUES (${first}, 'web')`,
+      '23505',
+      'service_id_subdomain_name_unique'
+    )
+    await accepted(sql`INSERT INTO qpanel.service (id_subdomain, name) VALUES (${second}, 'web')`)
+  })
+
+  it('takes a port from 1 to 65535, or none', async () => {
+    const subdomainId = await subdomain(await domain(await registrar(), await client()))
+    const insert = (name: string, port: number | null): RawBuilder<unknown> =>
+      sql`INSERT INTO qpanel.service (id_subdomain, name, port) VALUES (${subdomainId}, ${name}, ${port})`
+
+    for (const port of [1, 80, 65535, null]) await accepted(insert(`port-${String(port)}`, port))
+    for (const port of [0, -1, 65536, 100000]) await rejected(insert(`bad-${String(port)}`, port), '23514', 'service_port_range')
+  })
+
+  it('goes with its domain: deleting a domain deletes its subdomains and their services', async () => {
+    const domainId = await domain(await registrar(), await client())
+    const subdomainId = await subdomain(domainId)
+    await accepted(sql`INSERT INTO qpanel.service (id_subdomain, name, port) VALUES (${subdomainId}, 'web', 443)`)
+
+    await accepted(sql`DELETE FROM qpanel.domain WHERE id = ${domainId}`)
+
+    expect(await count('subdomain')).toBe(0)
+    expect(await count('service')).toBe(0)
+  })
+})
+
+describe('datacenter, db_instance and db_instance_node', () => {
+  it('has a datacenter name and an instance name that are unique', async () => {
+    await datacenter('Hetzner FSN1')
+    await dbInstance('postgres-main')
+
+    await rejected(sql`INSERT INTO qpanel.datacenter (name) VALUES ('Hetzner FSN1')`, '23505', 'datacenter_name_unique')
+    await rejected(
+      sql`INSERT INTO qpanel.db_instance (engine, name, topology) VALUES ('mysql', 'postgres-main', 'standalone')`,
+      '23505',
+      'db_instance_name_unique'
+    )
+  })
+
+  it.each([
+    ['engine', 'mongodb, redis, postgres, mysql'],
+    ['topology', 'standalone, replica_set, sharded, cluster, sentinel']
+  ])('takes the %s from its list: %s', async (column, values) => {
+    const list = values.split(', ')
+    const insert = (value: string, name: string): RawBuilder<unknown> =>
+      column === 'engine'
+        ? sql`INSERT INTO qpanel.db_instance (engine, name, topology) VALUES (${value}::qpanel.db_engine, ${name}, 'standalone')`
+        : sql`INSERT INTO qpanel.db_instance (engine, name, topology) VALUES ('postgres', ${name}, ${value}::qpanel.db_topology)`
+
+    for (const value of list) await accepted(insert(value, `${column}-${value}`))
+    await rejected(insert('oracle', 'bad'), '22P02')
+  })
+
+  it('defaults to no TLS, no params, shared by every environment, and requires an engine, a name and a topology', async () => {
+    const instance = await dbInstance()
+
+    expect(
+      await one(
+        sql<{
+          tls: boolean
+          params: unknown
+          environment: string | null
+        }>`SELECT tls, params, environment FROM qpanel.db_instance WHERE id = ${instance}`
+      )
+    ).toEqual({ tls: false, params: {}, environment: null })
+    await rejected(sql`INSERT INTO qpanel.db_instance (name, topology) VALUES ('a', 'standalone')`, '23502')
+    await rejected(sql`INSERT INTO qpanel.db_instance (engine, topology) VALUES ('redis', 'standalone')`, '23502')
+    await rejected(sql`INSERT INTO qpanel.db_instance (engine, name) VALUES ('redis', 'a')`, '23502')
+    await accepted(
+      sql`UPDATE qpanel.db_instance SET environment = 'staging', params = '{"authSource": "admin"}' WHERE id = ${instance}`
+    )
+  })
+
+  it('takes a node port from 1 to 65535 and needs a host and both parents', async () => {
+    const [instance, center] = [await dbInstance(), await datacenter()]
+    const insert = (port: number | null): RawBuilder<unknown> =>
+      sql`INSERT INTO qpanel.db_instance_node (id_db_instance, id_datacenter, host, port) VALUES (${instance}, ${center}, 'db1.example', ${port})`
+
+    for (const port of [1, 5432, 65535]) await accepted(insert(port))
+    for (const port of [0, 65536]) await rejected(insert(port), '23514', 'db_instance_node_port_range')
+    await rejected(insert(null), '23502')
+    await rejected(
+      sql`INSERT INTO qpanel.db_instance_node (id_db_instance, id_datacenter, port) VALUES (${instance}, ${center}, 5432)`,
+      '23502'
+    )
+    await rejected(
+      sql`INSERT INTO qpanel.db_instance_node (id_db_instance, id_datacenter, host, port) VALUES (uuidv7(), ${center}, 'h', 5432)`,
+      '23503',
+      'id_db_instance'
+    )
+    await rejected(
+      sql`INSERT INTO qpanel.db_instance_node (id_db_instance, id_datacenter, host, port) VALUES (${instance}, uuidv7(), 'h', 5432)`,
+      '23503',
+      'id_datacenter'
+    )
+    expect(await one(sql<{ position: number }>`SELECT position FROM qpanel.db_instance_node LIMIT 1`)).toEqual({ position: 0 })
+  })
+
+  it('keeps a datacenter that hosts a node, and lets it go once the node is gone', async () => {
+    const [instance, center] = [await dbInstance(), await datacenter()]
+    await accepted(
+      sql`INSERT INTO qpanel.db_instance_node (id_db_instance, id_datacenter, host, port) VALUES (${instance}, ${center}, 'db1.example', 5432)`
+    )
+
+    await rejected(sql`DELETE FROM qpanel.datacenter WHERE id = ${center}`, '23001', 'id_datacenter')
+
+    await accepted(sql`DELETE FROM qpanel.db_instance WHERE id = ${instance}`)
+    expect(await count('db_instance_node')).toBe(0)
+    await accepted(sql`DELETE FROM qpanel.datacenter WHERE id = ${center}`)
+  })
+})
+
+describe('db_account', () => {
+  it('has a secret that is optional, unique, and refuses to be deleted while the account points at it', async () => {
+    const instance = await dbInstance()
+    const secretId = await secret()
+    await dbAccount(instance, secretId, 'root')
+    await dbAccount(instance, null, 'no-secret-one')
+    await dbAccount(instance, null, 'no-secret-two')
+
+    await rejected(
+      sql`INSERT INTO qpanel.db_account (id_db_instance, username, id_secret) VALUES (${instance}, 'other', ${secretId})`,
+      '23505',
+      'db_account_id_secret_unique'
+    )
+    await rejected(
+      sql`INSERT INTO qpanel.db_account (id_db_instance, username, id_secret) VALUES (${instance}, 'other', uuidv7())`,
+      '23503',
+      'id_secret'
+    )
+    await rejected(sql`DELETE FROM qpanel.secret WHERE id = ${secretId}`, '23001', 'id_secret')
+  })
+
+  it('deletes its secret when the account is deleted, so no ciphertext is left behind', async () => {
+    const instance = await dbInstance()
+    const [kept, dropped] = [await secret(), await secret()]
+    const account = await dbAccount(instance, dropped, 'root')
+    await dbAccount(instance, kept, 'other')
+    expect(await count('secret')).toBe(2)
+
+    await accepted(sql`DELETE FROM qpanel.db_account WHERE id = ${account}`)
+
+    expect(await count('secret', sql`id = ${dropped}`)).toBe(0)
+    expect(await count('secret', sql`id = ${kept}`)).toBe(1)
+  })
+
+  it('deletes the secret when the app role deletes the account, which owns nothing', async () => {
+    const instance = await dbInstance()
+    const secretId = await secret()
+    const account = await dbAccount(instance, secretId)
+
+    await accepted(sql`DELETE FROM qpanel.db_account WHERE id = ${account}`, app)
+
+    expect(await count('secret')).toBe(0)
+  })
+
+  it('deletes a secret-less account without touching any secret', async () => {
+    const instance = await dbInstance()
+    const unrelated = await secret()
+    const account = await dbAccount(instance, null)
+
+    await accepted(sql`DELETE FROM qpanel.db_account WHERE id = ${account}`)
+
+    expect(await count('secret', sql`id = ${unrelated}`)).toBe(1)
+  })
+
+  it('goes with its instance, and takes its secret along', async () => {
+    const instance = await dbInstance()
+    await dbAccount(instance, await secret())
+
+    await accepted(sql`DELETE FROM qpanel.db_instance WHERE id = ${instance}`)
+
+    expect(await count('db_account')).toBe(0)
+    expect(await count('secret')).toBe(0)
+  })
+
+  it('defaults the host pattern to %, the roles to none, and requires an instance and a username', async () => {
+    const instance = await dbInstance()
+    const account = await dbAccount(instance, null)
+
+    expect(
+      await one(
+        sql<{ host_pattern: string; roles: string[] }>`SELECT host_pattern, roles FROM qpanel.db_account WHERE id = ${account}`
+      )
+    ).toEqual({ host_pattern: '%', roles: [] })
+    await accepted(
+      sql`UPDATE qpanel.db_account SET roles = ARRAY['userAdminAnyDatabase', 'readWriteAnyDatabase'], host_pattern = NULL WHERE id = ${account}`
+    )
+    await rejected(sql`INSERT INTO qpanel.db_account (id_db_instance) VALUES (${instance})`, '23502')
+    await rejected(sql`INSERT INTO qpanel.db_account (username) VALUES ('root')`, '23502')
+    await rejected(
+      sql`INSERT INTO qpanel.db_account (id_db_instance, username) VALUES (uuidv7(), 'root')`,
+      '23503',
+      'id_db_instance'
+    )
+  })
+})
+
+describe('app_database, app_database_user and subdomain_app_database', () => {
+  it('has a database name that is unique per instance', async () => {
+    const [first, second] = [await dbInstance('one'), await dbInstance('two')]
+    await appDatabase(first, 'shop')
+
+    await rejected(
+      sql`INSERT INTO qpanel.app_database (id_db_instance, name) VALUES (${first}, 'shop')`,
+      '23505',
+      'app_database_id_db_instance_name_unique'
+    )
+    await accepted(sql`INSERT INTO qpanel.app_database (id_db_instance, name) VALUES (${second}, 'shop')`)
+  })
+
+  it('keeps an instance that still has an app database, and lets it go once they are gone', async () => {
+    const instance = await dbInstance()
+    const database = await appDatabase(instance)
+
+    await rejected(sql`DELETE FROM qpanel.db_instance WHERE id = ${instance}`, '23001', 'id_db_instance')
+
+    await accepted(sql`DELETE FROM qpanel.app_database WHERE id = ${database}`)
+    await accepted(sql`DELETE FROM qpanel.db_instance WHERE id = ${instance}`)
+  })
+
+  it('has a username that is unique per database', async () => {
+    const instance = await dbInstance()
+    const [first, second] = [await appDatabase(instance, 'one'), await appDatabase(instance, 'two')]
+    await appDatabaseUser(first, null, 'shop_app')
+
+    await rejected(
+      sql`INSERT INTO qpanel.app_database_user (id_app_database, username) VALUES (${first}, 'shop_app')`,
+      '23505',
+      'app_database_user_id_app_database_username_unique'
+    )
+    await accepted(sql`INSERT INTO qpanel.app_database_user (id_app_database, username) VALUES (${second}, 'shop_app')`)
+  })
+
+  it('has a secret that is optional, unique and restricting, like an account has', async () => {
+    const database = await appDatabase(await dbInstance())
+    const secretId = await secret()
+    await appDatabaseUser(database, secretId, 'one')
+    await appDatabaseUser(database, null, 'two')
+    await appDatabaseUser(database, null, 'three')
+
+    await rejected(
+      sql`INSERT INTO qpanel.app_database_user (id_app_database, username, id_secret) VALUES (${database}, 'four', ${secretId})`,
+      '23505',
+      'app_database_user_id_secret_unique'
+    )
+    await rejected(sql`DELETE FROM qpanel.secret WHERE id = ${secretId}`, '23001', 'id_secret')
+    expect(
+      await one(
+        sql<{
+          host_pattern: string
+          roles: string[]
+        }>`SELECT host_pattern, roles FROM qpanel.app_database_user WHERE username = 'two'`
+      )
+    ).toEqual({ host_pattern: '%', roles: [] })
+  })
+
+  it('deletes its secret when the user is deleted, and when its database is', async () => {
+    const instance = await dbInstance()
+    const [one_, two] = [await appDatabase(instance, 'one'), await appDatabase(instance, 'two')]
+    const user = await appDatabaseUser(one_, await secret(), 'direct')
+    await appDatabaseUser(two, await secret(), 'cascaded')
+    expect(await count('secret')).toBe(2)
+
+    await accepted(sql`DELETE FROM qpanel.app_database_user WHERE id = ${user}`)
+    expect(await count('secret')).toBe(1)
+
+    await accepted(sql`DELETE FROM qpanel.app_database WHERE id = ${two}`)
+    expect(await count('app_database_user')).toBe(0)
+    expect(await count('secret')).toBe(0)
+  })
+
+  it('links one database user to several subdomains, once each', async () => {
+    const domainId = await domain(await registrar(), await client())
+    const [www, api] = [await subdomain(domainId, 'www'), await subdomain(domainId, 'api')]
+    const user = await appDatabaseUser(await appDatabase(await dbInstance()), null)
+    await accepted(sql`INSERT INTO qpanel.subdomain_app_database (id_subdomain, id_app_database_user) VALUES (${www}, ${user})`)
+    await accepted(sql`INSERT INTO qpanel.subdomain_app_database (id_subdomain, id_app_database_user) VALUES (${api}, ${user})`)
+
+    await rejected(
+      sql`INSERT INTO qpanel.subdomain_app_database (id_subdomain, id_app_database_user) VALUES (${www}, ${user})`,
+      '23505',
+      'subdomain_app_database_pkey'
+    )
+    await rejected(
+      sql`INSERT INTO qpanel.subdomain_app_database (id_subdomain, id_app_database_user) VALUES (uuidv7(), ${user})`,
+      '23503',
+      'id_subdomain'
+    )
+    await rejected(
+      sql`INSERT INTO qpanel.subdomain_app_database (id_subdomain, id_app_database_user) VALUES (${www}, uuidv7())`,
+      '23503',
+      'id_app_database_user'
+    )
+    expect(await count('subdomain_app_database')).toBe(2)
+  })
+
+  it('drops a link when either end goes, and leaves the other end alone', async () => {
+    const domainId = await domain(await registrar(), await client())
+    const [www, api] = [await subdomain(domainId, 'www'), await subdomain(domainId, 'api')]
+    const database = await appDatabase(await dbInstance())
+    const [first, second] = [await appDatabaseUser(database, null, 'first'), await appDatabaseUser(database, null, 'second')]
+    for (const [sub, user] of [
+      [www, first],
+      [api, first],
+      [api, second]
+    ] as const) {
+      await accepted(
+        sql`INSERT INTO qpanel.subdomain_app_database (id_subdomain, id_app_database_user) VALUES (${sub}, ${user})`
+      )
+    }
+
+    await accepted(sql`DELETE FROM qpanel.subdomain WHERE id = ${www}`)
+    expect(await count('subdomain_app_database')).toBe(2)
+
+    await accepted(sql`DELETE FROM qpanel.app_database_user WHERE id = ${first}`)
+    expect(await count('subdomain_app_database')).toBe(1)
+    expect(await count('subdomain', sql`id = ${api}`)).toBe(1)
+    expect(await count('app_database_user', sql`id = ${second}`)).toBe(1)
+  })
+})
+
+describe('secret', () => {
+  it('stores ciphertext, its IV, its tag and its wrapped key, all required, and a key version', async () => {
+    const insert = (columns: string[]): RawBuilder<unknown> => {
+      const present = new Set(columns)
+      const bytes = (name: string): Buffer | null => (present.has(name) ? Buffer.from([1]) : null)
+      return sql`
+        INSERT INTO qpanel.secret (purpose, ciphertext, iv, auth_tag, wrapped_dek, key_version)
+        VALUES (${present.has('purpose') ? 'db_account' : null}, ${bytes('ciphertext')}, ${bytes('iv')}, ${bytes('auth_tag')}, ${bytes('wrapped_dek')}, ${present.has('key_version') ? 1 : null})
+      `
+    }
+    const all = ['purpose', 'ciphertext', 'iv', 'auth_tag', 'wrapped_dek', 'key_version']
+
+    await accepted(insert(all))
+    for (const missing of all) await rejected(insert(all.filter((column) => column !== missing)), '23502')
+  })
+
+  it('has no rotation date until it is rotated', async () => {
+    const secretId = await secret()
+
+    expect(await one(sql<{ rotated_at: Date | null }>`SELECT rotated_at FROM qpanel.secret WHERE id = ${secretId}`)).toEqual({
+      rotated_at: null
+    })
+    await accepted(sql`UPDATE qpanel.secret SET rotated_at = now(), key_version = 2 WHERE id = ${secretId}`)
+  })
+})

@@ -1,0 +1,17 @@
+# Every tracked source file under a declared source root that the coverage report does not account for,
+# with the reason it can never be there. The roots are the directories of the `coverage.include` globs in
+# vitest.config.mts (src/ and migrations/).
+#
+# `scripts/coverage-audit.mjs` runs after vitest inside `yarn test:cov` and fails when this list and
+# reality disagree in EITHER direction: a file the report does not account for and unnamed here is a file
+# the 100% threshold said nothing about, and a name here that is now covered is a stale line holding the
+# hole open for the next file to carry that path.
+#
+# Exact paths only, never globs. A directory glob exempts whatever lands in that directory next, in
+# silence, with the run still green, which is the failure this file exists to close. One line per file is
+# the cost, and it is the point: an untestable source file becomes a visible decision.
+
+# The process wiring: it reads this repo's env file, calls main() and sets the exit code. Everything it
+# decides lives in src/cli.mts, which IS covered and IS mutated. Covering the wiring takes a test that
+# spawns the process only to assert on its exit code. stryker.config.mjs leaves it out for the same reason.
+src/bin.mts
