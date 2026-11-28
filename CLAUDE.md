@@ -36,10 +36,11 @@ names one.
 to the source by hand and run `yarn test`. Never lower a threshold in `vitest.config.mts` or `stryker.config.mjs`.
 
 ⚠️ **A published release is the only way an edit here reaches a service's CI.** The package is what the services install, so a migration,
-`sql/bootstrap.sql` or a runner change reaches them by being released: bump `version`, changelog, merge, tag `v<version>`, then
-`~/.local/bin/qpanel-release .` (ADR-021; as qpanel-common, never `npm publish` by hand, never `yarn link`, `file:` or `portal:` into a
-service). `yarn upload` pins the public registry; the package is private (`"access": "restricted"`). A new table is also a change to
-`qpanel-common`'s `db/schema.mts` and to its release, which a service takes in the same range bump.
+`sql/bootstrap.sql` or a runner change reaches them by being released: bump `version`, changelog, merge, push `main`, then push the
+tag `v<version>`: `.github/workflows/release.yml` publishes it with npm trusted publishing (parent ADR-027; as qpanel-common, never
+`npm publish` or `npm stage publish` by hand, never `yarn link`, `file:` or `portal:` into a service). The package is private
+(`"access": "restricted"`). A new table is also a change to `qpanel-common`'s `db/schema.mts` and to its release, which a service
+takes in the same range bump.
 
 ⚠️ **The tarball ships compiled JavaScript, and `files` is a whitelist.** Node refuses to strip types from a file under `node_modules`
 (ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING), so `prepack` runs `yarn build` (`tsc -p tsconfig.build.json` into `dist/src` and
