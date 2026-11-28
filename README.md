@@ -81,8 +81,22 @@ migration. No hand copy of a table.
 The package ships compiled JavaScript (`dist/src`, `dist/migrations`) because Node refuses to strip types from a file under
 `node_modules`; `yarn build` (`tsc -p tsconfig.build.json`) makes it and `prepack` runs it, so a tarball cannot go out without it.
 `test/integration/package.test.mts` packs the real tarball, extracts it under a `node_modules` folder and runs the installed bin
-against `qpanel_test`, as a service does. Releasing is `qpanel-common`'s procedure (parent `CLAUDE.md`, §Package registry): bump,
-changelog, tag, `~/.local/bin/qpanel-release .`.
+against `qpanel_test`, as a service does.
+
+## Releasing
+
+**Releases go by tag only** (parent ADR-027, as `qpanel-common`): bump `version`, update `CHANGELOG.md`, merge into `main`, push
+`main`, then push the tag `v<version>`. `.github/workflows/release.yml` publishes it:
+
+1. **gates**: `gates.yml`, called as a workflow, on the self-hosted runners;
+2. **pack**, self-hosted: refuses a tag that is not `v<version of package.json>` or a commit that is not on `main`, builds the
+   tarball, records its SHA-256 and uploads it as an artifact kept for one day;
+3. **publish**, on `ubuntu-24.04`, the only GitHub-hosted job: checks the SHA-256 and runs `npm publish` on the tarball with npm
+   trusted publishing (OIDC). It checks out nothing, installs nothing and holds no token.
+
+The package's trusted publisher on npmjs.org names this repository and the file `release.yml` (set once by the owner). Never
+publish by hand, with `npm publish`, `npm stage publish` or the leftover `yarn upload` script, which goes at the next release.
+Registry and credentials: the parent workspace's `CLAUDE.md`, section "Package registry".
 
 ## What the migrations create
 

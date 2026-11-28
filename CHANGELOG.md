@@ -10,6 +10,10 @@ A new migration is a change to every service that installs the package: it reach
 
 ## [Unreleased]
 
+### Changed
+
+- Repo plumbing, **ships no change to the installed package's behaviour**: a pushed tag `v<version>` publishes it (`.github/workflows/release.yml`: the gates, a self-hosted pack job, one GitHub-hosted publish job with npm trusted publishing) and `gates.yml` can be called as a workflow.
+
 ## [0.2.0] - 2026-11-28
 
 Released as the tag `v0.2.0`. It carries every migration up to `20261128000000-secret-value-changed-at`.
