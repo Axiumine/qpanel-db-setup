@@ -70,6 +70,10 @@ repo layout. `create` refuses to run from a copy under `node_modules`.
   `migrateDown()` return `{ error, results }` and never throw: look at `error`.
 - **All pending migrations run in one transaction** on PostgreSQL. A migration cannot contain a statement that refuses a
   transaction (`CREATE INDEX CONCURRENTLY`, `ALTER TYPE … ADD VALUE` used in the same run).
+- **An `UPDATE` in a migration fires `set_updated_at`**, and turns `updated_at` into the migration's own time on every row it touches.
+  A backfill that copies `updated_at` (`…secret-value-changed-at`) switches the trigger off for that statement and on again right
+  after, in the same transaction; the test checks `tgenabled` afterwards. `secret.value_changed_at` is written only by a service that
+  creates or replaces a password, never by `master-key rewrap`.
 - **A secret's row is deleted by a trigger, not by a cascade.** `db_account.id_secret` and `app_database_user.id_secret` are
   `ON DELETE RESTRICT` toward `secret`, and an `AFTER DELETE` trigger on the owner deletes the `secret` row. Deleting a `secret`
   that is still referenced fails with `23001`, deleting an owner removes both.

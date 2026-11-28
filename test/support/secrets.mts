@@ -89,6 +89,20 @@ export async function readSecrets(db: Kysely<unknown>): Promise<StoredSecret[]> 
   }))
 }
 
+/** The two dates of a `secret` row: when its value last changed, and when the row was last updated by anything. */
+export interface SecretDates {
+  valueChangedAt: Date
+  updatedAt: Date
+}
+
+/** The dates of every stored secret, by id. Apart from `readSecrets`, so that a column added later does not change what every test compares. */
+export async function readSecretDates(db: Kysely<unknown>): Promise<Map<string, SecretDates>> {
+  const { rows } = await sql<{ id: string; value_changed_at: Date; updated_at: Date }>`
+    SELECT id, value_changed_at, updated_at FROM qpanel.secret
+  `.execute(db)
+  return new Map(rows.map((row) => [row.id, { valueChangedAt: row.value_changed_at, updatedAt: row.updated_at }]))
+}
+
 /** One stored secret, which must exist. */
 export async function readSecret(db: Kysely<unknown>, id: string): Promise<StoredSecret> {
   const found = (await readSecrets(db)).find((row) => row.id === id)

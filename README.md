@@ -102,6 +102,7 @@ second kept by a `BEFORE UPDATE` trigger. The tables follow the workspace's
 | `…001100-create-datacenter` … `…001300-create-db-instance-node` | `datacenter`, `db_instance`, `db_instance_node` |
 | `…001400-create-db-account` … `…001700-create-subdomain-app-database` | `db_account`, `app_database`, `app_database_user`, `subdomain_app_database` |
 | `…001800-billing-fields` | the enum `invoice_frequency`; `domain` loses `currency` (EUR only), `annual_fee_cents` becomes `price_cents`, and it gains `invoice_frequency` and `payment_terms_days`; `service` gains an optional price, frequency and payment terms, all or none (ADR-019) |
+| `…20261128000000-secret-value-changed-at` | `secret.value_changed_at`, when the value last changed (default `now()`, backfilled from `updated_at`); `master-key rewrap` never writes it |
 
 A table that owns a secret (`db_account`, `app_database_user`) has an `AFTER DELETE` trigger that deletes its `secret` row, so a
 deleted account leaves no ciphertext behind. Foreign keys that point at a parent that owns its children cascade; every other one
@@ -169,7 +170,8 @@ above reserves for DDL. The reasons:
    secret wrapped under N+1.
 3. **`master-key rewrap --path <file>`** (add `--test` for `qpanel_test`). It re-wraps every secret whose `key_version` is not the
    current one. Only the wrapped data key, `key_version` and `rotated_at` change: the ciphertext, IV and tag of the value are
-   untouched, so the cost is one unwrap and one wrap per secret, not a re-encryption of every value.
+   untouched, so the cost is one unwrap and one wrap per secret, not a re-encryption of every value. `value_changed_at` is never
+   written: a re-wrap is not a new value, so the age of a secret survives it (`updated_at` moves, by its trigger).
 4. **`master-key retire <old version> --path <file>`** removes the old version from the file, **only if no secret still uses
    it**: it counts the rows first and refuses, with the file unchanged, otherwise. The current version cannot be retired.
    **Keep a copy of the old file until the oldest database backup you may restore has aged out**: a restore of an older dump

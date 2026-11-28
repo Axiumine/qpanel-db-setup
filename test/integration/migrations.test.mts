@@ -103,11 +103,66 @@ describe('the migrations, one at a time, against a real PostgreSQL', () => {
       { price_cents: null, invoice_frequency: null, payment_terms_days: null }
     ])
 
-    // Going back keeps the price under its old name; EUR is what the only currency was, whatever the column held.
-    await succeeds(migrator.migrateDown())
+    // Going back keeps the price under its old name; EUR is what the only currency was, whatever the column held. Later
+    // migrations are reverted on the way: this one is not the last any more.
+    await succeeds(migrator.migrateTo(before))
     expect((await sql`SELECT annual_fee_cents, currency FROM qpanel.domain`.execute(db)).rows).toEqual([
       { annual_fee_cents: 1500, currency: 'EUR' }
     ])
+
+    await revertAll(migrator)
+    await succeeds(migrator.migrateToLatest())
+  })
+
+  it('secret-value-changed-at dates the secrets that exist by their last update, leaves updated_at alone and keeps the trigger armed', async () => {
+    await succeeds(migrator.migrateTo('20261127001800-billing-fields'))
+    await sql`
+      INSERT INTO qpanel.secret (purpose, ciphertext, iv, auth_tag, wrapped_dek, key_version, created_at, updated_at)
+      VALUES ('db_account.password', ${Buffer.from([1])}, ${Buffer.from([2])}, ${Buffer.from([3])}, ${Buffer.from([4])}, 1,
+              '2025-01-10T08:00:00Z', '2025-03-05T09:30:00Z'),
+             ('app_database_user.password', ${Buffer.from([5])}, ${Buffer.from([6])}, ${Buffer.from([7])}, ${Buffer.from([8])}, 2,
+              '2025-02-01T00:00:00Z', '2025-02-01T00:00:00Z')
+    `.execute(db)
+    const dates = async (): Promise<{ created: string; updated: string; value: string | null }[]> =>
+      (
+        await sql<{ created: Date; updated: Date; value: Date | null }>`
+          SELECT created_at AS created, updated_at AS updated, value_changed_at AS value FROM qpanel.secret ORDER BY created_at
+        `.execute(db)
+      ).rows.map((row) => ({
+        created: row.created.toISOString(),
+        updated: row.updated.toISOString(),
+        value: row.value?.toISOString() ?? null
+      }))
+
+    await succeeds(migrator.migrateToLatest())
+    expect(await dates()).toEqual([
+      { created: '2025-01-10T08:00:00.000Z', updated: '2025-03-05T09:30:00.000Z', value: '2025-03-05T09:30:00.000Z' },
+      { created: '2025-02-01T00:00:00.000Z', updated: '2025-02-01T00:00:00.000Z', value: '2025-02-01T00:00:00.000Z' }
+    ])
+
+    // The trigger is on again (tgenabled 'O' is "fires on origin"), and it still moves updated_at, and only that.
+    const trigger = await sql<{ tgenabled: string }>`
+      SELECT tgenabled FROM pg_trigger WHERE tgrelid = 'qpanel.secret'::regclass AND tgname = 'secret_set_updated_at'
+    `.execute(db)
+    expect(trigger.rows).toEqual([{ tgenabled: 'O' }])
+    await sql`UPDATE qpanel.secret SET rotated_at = now() WHERE key_version = 1`.execute(db)
+    const [touched, untouched] = await dates()
+    expect(touched?.value).toBe('2025-03-05T09:30:00.000Z')
+    expect(new Date(touched?.updated ?? 0).getTime()).toBeGreaterThan(new Date('2026-01-01T00:00:00Z').getTime())
+    expect(untouched).toEqual({
+      created: '2025-02-01T00:00:00.000Z',
+      updated: '2025-02-01T00:00:00.000Z',
+      value: '2025-02-01T00:00:00.000Z'
+    })
+
+    // Going back drops the column and nothing else: both rows stay, with the dates they had.
+    await succeeds(migrator.migrateDown())
+    const columns = await sql<{ column_name: string }>`
+      SELECT column_name FROM information_schema.columns WHERE table_schema = 'qpanel' AND table_name = 'secret' AND column_name = 'value_changed_at'
+    `.execute(db)
+    expect(columns.rows).toEqual([])
+    const kept = await sql<{ n: string }>`SELECT count(*) AS n FROM qpanel.secret`.execute(db)
+    expect(kept.rows).toEqual([{ n: '2' }])
 
     await revertAll(migrator)
     await succeeds(migrator.migrateToLatest())

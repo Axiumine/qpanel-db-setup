@@ -992,4 +992,66 @@ describe('secret', () => {
     })
     await accepted(sql`UPDATE qpanel.secret SET rotated_at = now(), key_version = 2 WHERE id = ${secretId}`)
   })
+
+  it('dates its value from the insert, and requires the date: value_changed_at defaults to now() and is never null', async () => {
+    const secretId = await secret()
+
+    expect(
+      await one(sql<{ same: boolean; recent: boolean }>`
+        SELECT value_changed_at = created_at AND value_changed_at = updated_at AS same,
+               value_changed_at > now() - interval '1 minute' AND value_changed_at <= now() AS recent
+        FROM qpanel.secret WHERE id = ${secretId}
+      `)
+    ).toEqual({ same: true, recent: true })
+    await rejected(sql`UPDATE qpanel.secret SET value_changed_at = NULL WHERE id = ${secretId}`, '23502')
+    await rejected(
+      sql`
+        INSERT INTO qpanel.secret (purpose, ciphertext, iv, auth_tag, wrapped_dek, key_version, value_changed_at)
+        VALUES ('db_account', ${Buffer.from([1])}, ${Buffer.from([2])}, ${Buffer.from([3])}, ${Buffer.from([4])}, 1, NULL)
+      `,
+      '23502'
+    )
+  })
+
+  it('keeps value_changed_at through every other update, which moves updated_at and only that', async () => {
+    const secretId = await secret()
+    await accepted(sql`UPDATE qpanel.secret SET value_changed_at = '2025-01-15T10:00:00Z' WHERE id = ${secretId}`)
+
+    await accepted(
+      sql`UPDATE qpanel.secret SET rotated_at = now(), key_version = 2, wrapped_dek = ${Buffer.from([9])} WHERE id = ${secretId}`
+    )
+
+    expect(
+      await one(sql<{ kept: boolean; moved: boolean }>`
+        SELECT value_changed_at = '2025-01-15T10:00:00Z'::timestamptz AS kept, updated_at > value_changed_at AS moved
+        FROM qpanel.secret WHERE id = ${secretId}
+      `)
+    ).toEqual({ kept: true, moved: true })
+  })
+
+  it('lets the app role insert a secret without naming the date, and read and write it afterwards', async () => {
+    const created = await one(
+      sql<{ id: string }>`
+        INSERT INTO qpanel.secret (purpose, ciphertext, iv, auth_tag, wrapped_dek, key_version)
+        VALUES ('db_account', ${Buffer.from([1])}, ${Buffer.from([2])}, ${Buffer.from([3])}, ${Buffer.from([4])}, 1)
+        RETURNING id
+      `,
+      app
+    )
+    const readDate = async (): Promise<Date> =>
+      (await one(sql<{ value_changed_at: Date }>`SELECT value_changed_at FROM qpanel.secret WHERE id = ${created.id}`, app))
+        .value_changed_at
+
+    // Compared with the server's clock, which is the one that wrote it.
+    expect(
+      await one(
+        sql<{
+          recent: boolean
+        }>`SELECT value_changed_at > now() - interval '1 minute' AS recent FROM qpanel.secret WHERE id = ${created.id}`,
+        app
+      )
+    ).toEqual({ recent: true })
+    await accepted(sql`UPDATE qpanel.secret SET value_changed_at = '2025-01-15T10:00:00Z' WHERE id = ${created.id}`, app)
+    expect(await readDate()).toEqual(new Date('2025-01-15T10:00:00Z'))
+  })
 })

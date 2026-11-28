@@ -19,6 +19,7 @@ import {
   insertSecret,
   randomRing,
   readSecret,
+  readSecretDates,
   readSecrets,
   type StoredSecret,
   withoutVersion,
@@ -185,6 +186,24 @@ describe('master-key rewrap', () => {
     }
     // The point of it all: a file that no longer has version 1 opens every secret.
     expectReadable(after, withoutVersion(ring2, 1), plaintexts)
+  })
+
+  it('never writes value_changed_at: a re-wrap is not a new value, so the age of every secret survives it', async () => {
+    const { path, old, fresh } = await afterAddVersion()
+    const aged = new Date('2025-01-15T10:00:00Z')
+    await sql`UPDATE qpanel.secret SET value_changed_at = '2025-01-15T10:00:00Z'`.execute(migrator)
+    const before = await readSecretDates(app)
+
+    expect((await run(['master-key', 'rewrap', '--test', '--path', path])).code).toBe(0)
+
+    const after = await readSecretDates(app)
+    expect(after.size).toBe(7)
+    for (const row of [...old, ...fresh]) expect(after.get(row.id)?.valueChangedAt, row.id).toEqual(aged)
+    // The contrast that makes the line above mean something: the re-wrap did update the rows it re-wrapped.
+    for (const row of old) {
+      expect(after.get(row.id)?.updatedAt.getTime(), row.id).toBeGreaterThan(before.get(row.id)?.updatedAt.getTime() ?? Infinity)
+    }
+    for (const row of fresh) expect(after.get(row.id), row.id).toEqual(before.get(row.id))
   })
 
   it('writes one audit event for the run, with counts and no id, and none for a run that finds nothing to do', async () => {

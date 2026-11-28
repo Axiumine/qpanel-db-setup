@@ -143,6 +143,7 @@ column secret.key_version: integer, not null
 column secret.purpose: text, not null
 column secret.rotated_at: timestamp with time zone, null
 column secret.updated_at: timestamp with time zone, not null, default now()
+column secret.value_changed_at: timestamp with time zone, not null, default now()
 column secret.wrapped_dek: bytea, not null
 column service.created_at: timestamp with time zone, not null, default now()
 column service.id: uuid, not null, default uuidv7()

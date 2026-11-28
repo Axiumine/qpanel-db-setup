@@ -10,6 +10,15 @@ A new migration is a change to every service that installs the package: it reach
 
 ## [Unreleased]
 
+### Added
+
+- **The migration `20261128000000-secret-value-changed-at`: `secret.value_changed_at timestamptz NOT NULL DEFAULT now()`**, when the **value** of a secret last changed. `updated_at` cannot answer "secrets older than 12 months": the trigger `secret_set_updated_at` bumps it on every update, and `master-key rewrap` updates every row, so a re-wrap would reset the age of every secret. A service writes the new column when it creates or replaces a password; **`master-key rewrap` never does** (it still writes only `wrapped_dek`, `key_version` and `rotated_at`, which `test/integration/masterKey.test.mts` now proves: after a run every secret keeps its `value_changed_at` while the re-wrapped ones get a later `updated_at`). Existing rows are backfilled with `updated_at`, the latest moment their value can have changed. The backfill is an `UPDATE`, so the migration switches `secret_set_updated_at` off for that one statement and on again right after, inside its transaction: left on, it would have turned `updated_at` into the migration's own time on every row, destroying the date it copies. `down` drops the column. The app role keeps its table-wide grants, which cover a column added later. A database that has this release applied is one `qpanel-common` 0.3.0's `Database` type describes (`SecretTable.valueChangedAt`); older services never name the column and are unaffected.
+
+### Changed
+
+- Repo plumbing, **ships nothing of its own**: the committed schema snapshot gains the column, `migrations.test.mts` proves the backfill (the dates survive, `updated_at` is untouched, the trigger is armed again and still moves only `updated_at`) and `down`, and `schema.test.mts` proves the column's rules (required, defaults to `now()`, untouched by any other update, readable and writable by the app role).
+- `@thedoctorweb_agency/qpanel-common` stays `^0.2.0`: nothing here reads the new column, and `rewrapSecrets` selects its columns by name.
+
 ## [0.1.0] - 2026-11-28
 
 The first release, tagged `v0.1.0`. It carries every migration up to `20261127001800-billing-fields`.
