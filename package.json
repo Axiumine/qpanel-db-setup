@@ -54,7 +54,7 @@
     "postinstall": "[ ! -d .githooks ] || yarn run hooks:install"
   },
   "dependencies": {
-    "@thedoctorweb_agency/qpanel-common": "^0.1.0",
+    "@thedoctorweb_agency/qpanel-common": "^0.2.0",
     "kysely": "^0.29.9",
     "pg": "^8.23.1",
     "redis": "^6"

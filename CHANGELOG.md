@@ -10,6 +10,10 @@ A new migration is a change to every service that installs the package: it reach
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-11-28
+
+The first release, tagged `v0.1.0`. It carries every migration up to `20261127001800-billing-fields`.
+
 ### Added
 
 - **The package.** `@thedoctorweb_agency/qpanel-db-setup` is a private npm package (ADR-022; licence `AGPL-3.0-or-later`, as `qpanel-common`, ADR-018), so a service's CI can build the real `qpanel_test` schema in a throwaway PostgreSQL 18.7: `sql/bootstrap.sql` as the container's superuser, then every migration as the test migrator. It ships compiled JavaScript (`dist/src/*.mjs` and `dist/migrations/*.mjs`: Node does not strip types under `node_modules`), `sql/bootstrap.sql`, `redis/bootstrap-acl.sh` and this changelog. The migrations keep the names they have in the repo, so a database migrated from the package and one migrated from a checkout are the same database.
@@ -17,6 +21,7 @@ A new migration is a change to every service that installs the package: it reach
 
 ### Changed
 
+- `@thedoctorweb_agency/qpanel-common` `^0.2.0` (was `^0.1.0`). Nothing used here changed in it: the master key ring, the secret cipher, `createDatabase`, the `Database` type and the Keygrip stores are the same.
 - `create <name>` refuses to run from an installed copy (a folder under `node_modules`): a new `.mts` file there would be neither compiled nor loadable. Run it in a checkout.
 - The usage text names the bin (`qpanel-db-setup <command>`) and lists the migration commands as `migrate up|down|status`.
 - Repo plumbing, **ships nothing of its own**: `yarn build` (`tsc -p tsconfig.build.json`, then `chmod +x` on the bin) and `prepack`; `test/integration/package.test.mts` packs the tarball with `npm pack`, extracts it under a `node_modules` folder and runs the installed bin against `qpanel_test` (the exact file list, the manifest, `migrate status|up|down`, the schema it leaves against the committed snapshot).
