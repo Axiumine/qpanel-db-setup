@@ -253,3 +253,7 @@ the keys it saw (the ACL has no `SCAN`). `yarn test:mutation` (Stryker, break at
 
 The same gates run in the git hooks (`.githooks/`, armed by `yarn install`) and in `.github/workflows/gates.yml`, which also
 proves `sql/bootstrap.sql` and `redis/bootstrap-acl.sh` against PostgreSQL 18.7 and a Redis cluster.
+
+A documentation-only change (a root `*.md` or a `docs/**/*.md`, added or edited) skips the slow gates: `pre-push` and CI run semgrep,
+trivy and lint only (workspace ADR-032, `.githooks/docs-only.sh`). Anything else runs every gate. ⚠️ Do not **add** a root `README*` or
+`LICENSE*` file as a documentation-only change: npm packs it, and the package test fails at the next code change.
