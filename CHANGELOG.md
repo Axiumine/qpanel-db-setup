@@ -22,6 +22,11 @@ A new migration is a change to every service that installs the package: it reach
 
 - Repo plumbing, **ships no change to the installed package's behaviour**: in a linked git worktree without its own env file, the hooks, `qodana.sh` and the tests read the main working tree's (ADR-029); the commit hook's secret guard also refuses a literal password or URL of the backup role (ADR-030).
 - Repo plumbing, **ships no change to the installed package's behaviour**: a pushed tag `v<version>` publishes it (`.github/workflows/release.yml`: the gates, a self-hosted pack job, one GitHub-hosted publish job with npm trusted publishing) and `gates.yml` can be called as a workflow.
+- Repo plumbing, **ships no change to the installed package's behaviour**: the commit hook's secret guard refuses a master key ring (by name and by content) and an age identity, and reads every staged file: a name git quotes, a link replaced by a file, a large file and a line with a NUL or a non-UTF-8 byte are scanned, and a `git diff` that fails refuses the commit.
+
+### Fixed
+
+- `redis/bootstrap-acl.sh`: a node that cannot be reached is reported and the nodes after it are still done. Before, the script ended at that node with no message, leaving the later nodes without the user or with its old password. A probe that never reaches its node no longer counts as a refusal.
 
 ## [0.2.0] - 2026-11-28
 

@@ -190,3 +190,6 @@ passwords:
 redis/bootstrap-acl.sh <env> <admin-user> <host:port> [<host:port> ...]
 redis/bootstrap-acl.sh dev default 192.168.100.201:6379 192.168.100.202:6379 192.168.100.203:6379
 ```
+
+A node that fails, because it cannot be reached or because it answers something else, is named with the reason and the
+nodes after it are still done; the script then exits 1. Running it again is safe: it resets the user on every node listed.

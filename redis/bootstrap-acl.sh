@@ -88,27 +88,38 @@ for node in "$@"; do
 	port=${node##*:}
 	cli=(redis-cli "${tls[@]}" -h "$host" -p "$port" --user "$admin" --no-auth-warning)
 
-	out=$("${cli[@]}" ACL SETUSER "$user" "${rules[@]}" 2>&1)
-	if [[ $out != OK ]]; then
+	# Every call is judged where it is made. redis-cli exits non-zero when it cannot reach the node, and under
+	# `set -e` an assignment left unjudged would end the script there, silently, with the later nodes untouched.
+	if ! out=$("${cli[@]}" ACL SETUSER "$user" "${rules[@]}" 2>&1) || [[ $out != OK ]]; then
 		echo "$node: ACL SETUSER failed: $out" >&2
 		failed=1
 		continue
 	fi
 
-	aclfile=$("${cli[@]}" CONFIG GET aclfile 2>&1 | sed -n 2p)
-	if [[ -n $aclfile ]]; then
-		out=$("${cli[@]}" ACL SAVE 2>&1)
-	else
-		out=$("${cli[@]}" CONFIG REWRITE 2>&1)
+	if ! reply=$("${cli[@]}" CONFIG GET aclfile 2>&1); then
+		echo "$node: user set, but NOT persisted (a restart would drop it): $reply" >&2
+		failed=1
+		continue
 	fi
-	if [[ $out != OK ]]; then
+	aclfile=$(sed -n 2p <<< "$reply")
+	if [[ -n $aclfile ]]; then
+		persist=(ACL SAVE)
+	else
+		persist=(CONFIG REWRITE)
+	fi
+	if ! out=$("${cli[@]}" "${persist[@]}" 2>&1) || [[ $out != OK ]]; then
 		echo "$node: user set, but NOT persisted (a restart would drop it): $out" >&2
 		failed=1
 	fi
 
-	allowed=$("${cli[@]}" ACL DRYRUN "$user" SET "${user}:bootstrap-check" 1 2>&1)
-	denied=$("${cli[@]}" ACL DRYRUN "$user" GET not-qpanel 2>&1)
-	if [[ $allowed == OK && $denied != OK ]]; then
+	# The exit status matters here too: a probe that never reached the node answers something other than OK, which is
+	# not a refusal.
+	denied=''
+	if ! allowed=$("${cli[@]}" ACL DRYRUN "$user" SET "${user}:bootstrap-check" 1 2>&1) ||
+		! denied=$("${cli[@]}" ACL DRYRUN "$user" GET not-qpanel 2>&1); then
+		echo "$node: ACL DRYRUN failed: ${denied:-$allowed}" >&2
+		failed=1
+	elif [[ $allowed == OK && $denied != OK ]]; then
 		echo "$node: ok (${user}:* allowed, other keys denied)"
 	else
 		echo "$node: unexpected DRYRUN result — allowed: '$allowed', denied: '$denied'" >&2
