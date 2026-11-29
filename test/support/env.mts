@@ -1,4 +1,5 @@
 import { findUp, loadEnvFile } from '../../src/env.mts'
+import { borrowedEnvFile } from './borrowedEnv.mts'
 
 let loaded = false
 
@@ -13,7 +14,8 @@ export function loadTestEnv(): void {
   if (loaded) return
   loaded = true
   for (const name of ['.env.shared', '.env']) {
-    const file = findUp(name, process.cwd())
+    const borrowed = name === '.env' ? borrowedEnvFile(process.cwd()) : undefined
+    const file = borrowed ?? findUp(name, process.cwd())
     if (file !== undefined) loadEnvFile(file)
   }
 }

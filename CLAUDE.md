@@ -85,6 +85,9 @@ repo layout. `create` refuses to run from a copy under `node_modules`.
   commit the final snapshot. A new migration needs a behaviour test of every rule it adds, not only the snapshot.
 - **Env files are found by walking up from the working directory** (`test/support/env.mts`), so the tests work from Stryker's
   sandbox, which is below the repo. `.env` is kept out of the sandbox (`ignorePatterns`); the tests load it from the real tree.
+- **A linked worktree needs no env file of its own** (parent ADR-029): when it has no `.env`, the hooks, `qodana.sh` and the tests
+  read the one of this repo's main working tree (`.githooks/env-file.sh`, `test/support/borrowedEnv.mts`). Nothing is copied, and a
+  file in the worktree wins. The CLI run by hand (`yarn migrate:up --test`) is not covered: it reads only the files at and above the checkout.
 - **`.yarnrc.yml` has exactly three settings**: `nodeLinker`, `enableScripts: false`, `enableTelemetry: false`. No registry and
   no credential, ever (parent `CLAUDE.md`, §Package registry).
 - **Node runs the `.mts` files directly** (native type stripping): imports need the `.mts` extension, and `tsconfig.json` has
