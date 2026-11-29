@@ -67,6 +67,10 @@ repo layout. `create` refuses to run from a copy under `node_modules`.
 - **Default privileges give the app role every new table**, and Kysely's own two tables are new tables: migration
   `…000100-revoke-app-access-to-migration-tables` takes them back. A migration that creates a table the app role must not
   touch has to revoke it itself, and `describeSchema()` in `test/support/db.mts` will show the difference.
+- **The backup role (`…_backup`) must be able to read every table**: `pg_dump` locks them all and fails on the first one it may
+  not. Default privileges grant it `SELECT` on whatever the migrator creates, so a migration revokes nothing from it. A new schema
+  would need its grants in `sql/bootstrap.sql`. A service's CI passes no `backup_password`: the script must never ask such a run
+  for one, which a CI step proves. The integration tests do not use the role (`qpanel_test` has it only after a new bootstrap).
 - **Kysely `Migrator` and `FileMigrationProvider` come from `kysely/migration`**, not from `kysely`. `migrateToLatest()` and
   `migrateDown()` return `{ error, results }` and never throw: look at `error`.
 - **All pending migrations run in one transaction** on PostgreSQL. A migration cannot contain a statement that refuses a

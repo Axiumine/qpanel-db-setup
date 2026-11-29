@@ -69,6 +69,10 @@ migration. No hand copy of a table.
      run: yarn qpanel-db-setup migrate up --test
    ```
 
+   `bootstrap.sql` also creates the read-only role the dumps are made with, `qpanel_test_backup`. A service needs no password
+   for it: a run that passes `migrator_password` or `app_password` is never asked for `backup_password`, and without
+   `-v backup_password=…` the role has none and cannot log in with one. A job written before the role existed works unchanged.
+
    `bootstrap.sql` runs as the container's superuser, the one place a superuser is used, and is idempotent (a second run creates
    nothing). It goes through `docker exec` and `-f -` because the runner hosts may lack `psql`; with one, the same file is the
    `-f node_modules/@thedoctorweb_agency/qpanel-db-setup/sql/bootstrap.sql` of a plain `psql -h 127.0.0.1 -p <port> -U postgres`.

@@ -64,6 +64,7 @@ jobs:
       CI_PG_SUPERUSER_PASSWORD: throwaway-postgres-superuser
       CI_MIGRATOR_PASSWORD: throwaway-migrator-password
       CI_APP_PASSWORD: throwaway-app-password
+      CI_BACKUP_PASSWORD: throwaway-backup-password
       CI_REDIS_PASSWORD: throwaway-redis-admin-password
       CI_REDIS_USER_PASSWORD: throwaway-redis-dev-user-password
     services:
@@ -92,7 +93,7 @@ jobs:
       #
       # Through `docker exec -i <container> psql … -f -` with the file on stdin: the runner host
       # may have no psql, and the container's own client is the matching version anyway. The
-      # superuser connects over the container's local socket. The two passwords come from the job
+      # superuser connects over the container's local socket. The three passwords come from the job
       # env as references, so they never sit on a line of their own in this file.
       # ---------------------------------------------------------------------------------------
       - name: Bootstrap PostgreSQL, first run (sql/bootstrap.sql -v env=test)
@@ -100,6 +101,7 @@ jobs:
           docker exec -i ${{ job.services.postgres.id }}
           psql -U postgres -v ON_ERROR_STOP=1 -v env=test
           -v migrator_password="$CI_MIGRATOR_PASSWORD" -v app_password="$CI_APP_PASSWORD"
+          -v backup_password="$CI_BACKUP_PASSWORD"
           -f - < sql/bootstrap.sql
 
       - name: Bootstrap PostgreSQL, second run (idempotent)
@@ -107,6 +109,7 @@ jobs:
           docker exec -i ${{ job.services.postgres.id }}
           psql -U postgres -v ON_ERROR_STOP=1 -v env=test
           -v migrator_password="$CI_MIGRATOR_PASSWORD" -v app_password="$CI_APP_PASSWORD"
+          -v backup_password="$CI_BACKUP_PASSWORD"
           -f - < sql/bootstrap.sql
 
       - name: Assert the roles, the database owner and the privileges
@@ -128,10 +131,10 @@ jobs:
             fi
           }
 
-          # Exactly two roles for this environment: both can log in, neither is a superuser or can create
+          # Exactly three roles for this environment: all can log in, none is a superuser or can create
           # databases or roles, each has a password, and the connection limits are the script's own.
-          expect 'the two roles of env=test, and only those' \
-            $'qpanel_test_app:true:false:false:false:40:true\nqpanel_test_migrator:true:false:false:false:5:true' \
+          expect 'the three roles of env=test, and only those' \
+            $'qpanel_test_app:true:false:false:false:40:true\nqpanel_test_backup:true:false:false:false:3:true\nqpanel_test_migrator:true:false:false:false:5:true' \
             "$(pg -c "SELECT rolname || ':' || rolcanlogin || ':' || rolsuper || ':' || rolcreatedb || ':' || rolcreaterole || ':' || rolconnlimit || ':' || (rolpassword IS NOT NULL) FROM pg_authid WHERE rolname LIKE 'qpanel\_%' ORDER BY rolname")"
 
           expect 'the database exists once, and is owned by the migrator' \
@@ -191,7 +194,99 @@ jobs:
           SQL
           )"
 
+          # The backup role connects and does nothing else with the database: no CREATE, no temporary table,
+          # and it is a member of no role (pg_read_all_data would reach every database of the cluster).
+          expect 'the backup role can connect, cannot create in the database, and is a member of nothing' \
+            'true:false:false:0' \
+            "$(pg -c "SELECT has_database_privilege('qpanel_test_backup', 'qpanel_test', 'CONNECT') || ':' || has_database_privilege('qpanel_test_backup', 'qpanel_test', 'CREATE') || ':' || has_database_privilege('qpanel_test_backup', 'qpanel_test', 'TEMPORARY') || ':' || (SELECT count(*) FROM pg_auth_members WHERE member = 'qpanel_test_backup'::regrole)")"
+
+          if pg -d qpanel_test -f - > /dev/null 2>&1 << 'SQL'; then
+          SET ROLE qpanel_test_backup;
+          DO $$
+          DECLARE
+            ddl text;
+          BEGIN
+            FOREACH ddl IN ARRAY ARRAY[
+              'CREATE TABLE qpanel.ci_must_fail (id integer)',
+              'CREATE TABLE public.ci_must_fail (id integer)',
+              'CREATE SCHEMA ci_must_fail',
+              'CREATE TEMPORARY TABLE ci_must_fail (id integer)'
+            ] LOOP
+              BEGIN
+                EXECUTE ddl;
+                RAISE EXCEPTION 'the backup role ran: %', ddl;
+              EXCEPTION WHEN insufficient_privilege THEN
+                RAISE NOTICE 'denied';
+              END;
+            END LOOP;
+          END
+          $$;
+          SQL
+            echo 'ok    the backup role cannot run DDL'
+          else
+            echo 'FAIL  the backup role was not refused every CREATE (or the check could not run)' >&2
+            failed=1
+          fi
+
+          # A table and a sequence the migrator creates are readable by the backup role at once, and every
+          # write is refused. SET ROLE does not apply the role's own settings, so what refuses here is the
+          # privileges, not default_transaction_read_only. Rolled back.
+          expect 'a migrator-owned table and sequence are read-only for the backup role, by default privileges' \
+            '1:1' \
+            "$(pg -d qpanel_test -f - << 'SQL' | tail -n 1
+          BEGIN;
+          SET LOCAL ROLE qpanel_test_migrator;
+          CREATE TABLE qpanel.ci_probe (id integer);
+          CREATE SEQUENCE qpanel.ci_probe_seq;
+          INSERT INTO qpanel.ci_probe VALUES (1);
+          SET LOCAL ROLE qpanel_test_backup;
+          DO $$
+          DECLARE
+            change text;
+          BEGIN
+            FOREACH change IN ARRAY ARRAY[
+              'INSERT INTO qpanel.ci_probe VALUES (2)',
+              'UPDATE qpanel.ci_probe SET id = 2',
+              'DELETE FROM qpanel.ci_probe',
+              'TRUNCATE qpanel.ci_probe',
+              'DROP TABLE qpanel.ci_probe',
+              'SELECT nextval(''qpanel.ci_probe_seq'')',
+              'SELECT setval(''qpanel.ci_probe_seq'', 7)'
+            ] LOOP
+              BEGIN
+                EXECUTE change;
+                RAISE EXCEPTION 'the backup role ran: %', change;
+              EXCEPTION WHEN insufficient_privilege THEN
+                RAISE NOTICE 'denied';
+              END;
+            END LOOP;
+          END
+          $$;
+          SELECT (SELECT count(*) FROM qpanel.ci_probe) || ':' || (SELECT last_value FROM qpanel.ci_probe_seq);
+          ROLLBACK;
+          SQL
+          )"
+
           exit "$failed"
+
+      # A service's CI written before the backup role existed passes the two other passwords and no third. The
+      # script must still run to its end, ask nothing, and leave the new role without a password. Another
+      # environment of the same throwaway server, after the assertions that count the roles of env=test.
+      - name: Bootstrap without backup_password (the services' CI)
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          docker exec -i "$PG_CONTAINER" psql -U postgres -v ON_ERROR_STOP=1 -v env=staging \
+            -v migrator_password="$CI_MIGRATOR_PASSWORD" -v app_password="$CI_APP_PASSWORD" \
+            -f - < sql/bootstrap.sql
+          got="$(docker exec -i "$PG_CONTAINER" psql -U postgres -XqAt -v ON_ERROR_STOP=1 -c "SELECT rolname || ':' || (rolpassword IS NOT NULL) FROM pg_authid WHERE rolname LIKE 'qpanel\_staging\_%' ORDER BY rolname")"
+          wanted=$'qpanel_staging_app:true\nqpanel_staging_backup:false\nqpanel_staging_migrator:true'
+          if [ "$got" != "$wanted" ]; then
+            printf 'FAIL  wanted: %s\n      got:    %s\n' "$wanted" "$got" >&2
+            exit 1
+          fi
+          echo 'ok    no backup_password: three roles, the backup one without a password'
 
       # ---------------------------------------------------------------------------------------
       # Redis: a three-master cluster, then redis/bootstrap-acl.sh against it.
@@ -382,6 +477,40 @@ jobs:
         run: |
           yarn migrate:up --test
           yarn migrate:status --test
+
+      # The upgrade of a live environment, and the proof that the role is enough for a dump: the backup role is
+      # taken away from the migrated database, bootstrap.sql runs again and must grant it every table that is
+      # already there, and pg_dump then runs as that role, with its password, over the network (the image trusts
+      # the loopback address, so the container's own address is used).
+      - name: The backup role dumps a database migrated before it existed
+        if: steps.scaffold.outputs.present == 'true'
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+
+          pg() { docker exec -i "$PG_CONTAINER" psql -U postgres -XqAt -v ON_ERROR_STOP=1 "$@"; }
+          pg -d qpanel_test -c 'DROP OWNED BY qpanel_test_backup' -c 'DROP ROLE qpanel_test_backup'
+          docker exec -i "$PG_CONTAINER" psql -U postgres -v ON_ERROR_STOP=1 -v env=test \
+            -v migrator_password="$CI_MIGRATOR_PASSWORD" -v app_password="$CI_APP_PASSWORD" \
+            -v backup_password="$CI_BACKUP_PASSWORD" \
+            -f - < sql/bootstrap.sql > /dev/null
+
+          # Relations of schema qpanel the role cannot read, and those it could change.
+          got="$(pg -d qpanel_test -c "SELECT count(*) FILTER (WHERE NOT has_table_privilege('qpanel_test_backup', c.oid, 'SELECT')) || ':' || count(*) FILTER (WHERE has_table_privilege('qpanel_test_backup', c.oid, 'INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER, MAINTAIN')) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'qpanel' AND c.relkind IN ('r', 'p', 'v', 'm', 'f')")"
+          [ "$got" = '0:0' ] || { echo "FAIL  unreadable:writable relations, wanted 0:0, got $got" >&2; exit 1; }
+
+          dump="$RUNNER_TEMP/qpanel-ci.dump"
+          docker exec -e PGPASSWORD="$CI_BACKUP_PASSWORD" "$PG_CONTAINER" sh -c \
+            'pg_dump -h "$(hostname -i | cut -d" " -f1)" -U qpanel_test_backup -d qpanel_test --format=custom --no-password' > "$dump"
+          tables="$(pg -d qpanel_test -c "SELECT count(*) FROM pg_tables WHERE schemaname = 'qpanel'")"
+          dumped="$(docker exec -i "$PG_CONTAINER" pg_restore --list < "$dump" | grep -c ' TABLE DATA qpanel ' || true)"
+          rm -f "$dump"
+          if [ "$tables" -lt 3 ] || [ "$dumped" != "$tables" ]; then
+            echo "FAIL  the dump holds the data of $dumped tables, the schema has $tables" >&2
+            exit 1
+          fi
+          echo "ok    the backup role dumped all $tables tables, Kysely's two included"
 
       # The lint and type gates run when package.json declares them, the same reading the hooks do.
       # Coverage and mutation always run in full here, because the PostgreSQL above is what they need.

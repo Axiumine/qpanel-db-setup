@@ -1,6 +1,6 @@
 # PostgreSQL: qPanel databases and roles
 
-qPanel runs in four environments on `postgres.gio.lan`. Each has its own database and its own two login
+qPanel runs in four environments on `postgres.gio.lan`. Each has its own database and its own three login
 roles, and nothing is shared between them. `sql/bootstrap.sql` creates one environment per run
 (`-v env=dev`, `test`, `staging` or `prod`). This file says how to run it, how `pg_hba` admits the roles,
 how to check the result, which env lines to fill in, and how to create the tables with the migrations.
@@ -12,7 +12,8 @@ later for the migrations (they use the built-in `uuidv7()`).
 `bootstrap.sql` and every SQL and `psql` command below were run, for all four environments, on a local
 PostgreSQL 16 with `psql` 19. Since then CI proves `bootstrap.sql` twice, and the migrations, on PostgreSQL
 18.7, the version of the servers (`.github/workflows/gates.yml`). The `scp` / `ssh` lines were not run: they
-depend on your server.
+depend on your server. The backup role came after that local run: CI is what proves it, and its lines here were
+not run on a server.
 
 ## Contents
 
@@ -37,6 +38,7 @@ depend on your server.
 | Database | `qpanel_dev` | `qpanel_test` | `qpanel_staging` | `qpanel_prod` |
 | Migrator role | `qpanel_dev_migrator` | `qpanel_test_migrator` | `qpanel_staging_migrator` | `qpanel_prod_migrator` |
 | App role | `qpanel_dev_app` | `qpanel_test_app` | `qpanel_staging_app` | `qpanel_prod_app` |
+| Backup role | `qpanel_dev_backup` | `qpanel_test_backup` | `qpanel_staging_backup` | `qpanel_prod_backup` |
 | Create it | now | now | before the first staging deploy | before the first production deploy |
 
 Every name ends with its environment on purpose. A `_dev` name in a production env file stands out at a
@@ -47,12 +49,13 @@ CI does not use any of these. Each CI job starts a throwaway PostgreSQL in Docke
 
 ## Roles
 
-Each environment has the same two roles, with the environment in their name:
+Each environment has the same three roles, with the environment in their name:
 
 | Role | Used by | Can |
 |---|---|---|
 | `qpanel_<env>_migrator` | `qpanel-db-setup` only (migrations, key rotation) | owns its database and every object in it |
 | `qpanel_<env>_app` | the four services | read and write rows only: no `CREATE`, `ALTER`, `DROP` |
+| `qpanel_<env>_backup` | the nightly dump only (workspace `ops/backup`) | read every table and sequence: no write, no `CREATE` |
 
 Every database holds a `qpanel` schema, which is each role's `search_path`; the `public` schema is closed.
 The schema has the same name in every environment, so the same migrations run on all four.
@@ -60,6 +63,10 @@ The schema has the same name in every environment, so the same migrations run on
 The app role owns nothing on purpose: a migration can then make `audit_event` append-only by revoking
 `UPDATE` and `DELETE` from it, and a bug in a service cannot change the schema. Never let a service
 connect as a migrator.
+
+The backup role exists so that the machine that makes the dumps holds no password that can change anything.
+It reads every row, client data in clear and the stored secrets as ciphertext, so its password is still
+looked after like the data itself.
 
 ## The gio.lan server
 
@@ -81,11 +88,12 @@ Steps 1 to 4 are the same for every environment. Set the environment once, in th
 QENV=dev     # dev, test, staging or prod
 ```
 
-Two random passwords, 64 hex characters each, so they need no escaping in a connection URL:
+Three random passwords, 64 hex characters each, so they need no escaping in a connection URL:
 
 ```bash
 openssl rand -hex 32     # qpanel_<env>_migrator
 openssl rand -hex 32     # qpanel_<env>_app
+openssl rand -hex 32     # qpanel_<env>_backup
 ```
 
 Save both in your password manager under the role's full name. Never reuse a password in another
@@ -118,6 +126,9 @@ Enter it again:
 Choose the password for qpanel_dev_app (typed twice, hidden):
 Enter new password for user "qpanel_dev_app":
 Enter it again:
+Choose the password for qpanel_dev_backup (typed twice, hidden):
+Enter new password for user "qpanel_dev_backup":
+Enter it again:
 ```
 
 psql hashes each password with SCRAM on your side, so the server, its log and the shell history never
@@ -127,6 +138,7 @@ see the plaintext. The script then reports what exists, and prints what steps 3,
        rolname       | login | superuser | conn_limit | has_password
 ---------------------+-------+-----------+------------+--------------
  qpanel_dev_app      | t     | f         |         40 | t
+ qpanel_dev_backup   | t     | f         |          3 | t
  qpanel_dev_migrator | t     | f         |          5 | t
 
   datname   |        owner
@@ -136,8 +148,8 @@ see the plaintext. The script then reports what exists, and prints what steps 3,
 Next steps for dev (docs/postgres.md):
 
 1. pg_hba is managed by Patroni, not by hand. The cluster already has
-   host all all 192.168.100.0/24 md5, which admits both roles: nothing to add unless the
-   machine the environment runs on is outside that range (docs/postgres.md, step 3).
+   host all all 192.168.100.0/24 md5, which admits the three roles: nothing to add unless a machine
+   that connects as one of them is outside that range (docs/postgres.md, step 3).
 
 2. Put the passwords you just chose into these lines:
 
@@ -145,16 +157,25 @@ Next steps for dev (docs/postgres.md):
       DATABASE_URL=postgresql://qpanel_dev_app:<password>@postgres.gio.lan:5432/qpanel_dev?sslmode=disable
    BEs/qpanel-db-setup/.env (never in .env.shared):
       DATABASE_MIGRATOR_URL=postgresql://qpanel_dev_migrator:<password>@postgres.gio.lan:5432/qpanel_dev?sslmode=disable
+   the settings file of the machine that makes the dumps (workspace ops/backup/README.md), if there is one:
+      DATABASE_BACKUP_URL=postgresql://qpanel_dev_backup:<password>@postgres.gio.lan:5432/qpanel_dev?sslmode=disable
 
 3. Create the tables, from BEs/qpanel-db-setup (docs/postgres.md, step 6):
       yarn migrate:up
 ```
 
-`has_password` must be `t` for both roles. If the two passwords you typed differ, the script stops with
-`Passwords didn't match.`: run it again, and it asks only for the roles that still have no password.
+`has_password` must be `t` for the three roles. If the two passwords you typed for one differ, the script stops
+with `Passwords didn't match.`: run it again, and it asks only for the roles that still have no password.
 
 The script is safe to rerun at any time: it creates only what is missing and never changes an existing
 password. It refuses to continue if the database already exists with another owner.
+
+**An environment made before the backup role existed:** run the script again, as above. It creates the role, asks
+for its password only, and grants it the tables that are already there.
+
+**Without a terminal** (a throwaway database in CI) pass the passwords as variables: `-v migrator_password=…`,
+`-v app_password=…` and, if the job dumps the database, `-v backup_password=…`. A run that passes either of the
+first two is never asked for the third; without it the backup role has no password and cannot log in with one.
 
 ## 3. Allow the roles in pg_hba
 
@@ -205,7 +226,10 @@ broader rule that would match first:
 
 ```
 host  qpanel_staging  qpanel_staging_migrator,qpanel_staging_app  <staging machine>/32  scram-sha-256
+host  qpanel_staging  qpanel_staging_backup                       <backup machine>/32   scram-sha-256
 ```
+
+The second line is for the machine that makes the dumps, if it is outside the range too.
 
 Patroni reloads the nodes itself; no `pg_reload_conf()` is needed. Run the two queries above on each
 node afterwards.
@@ -248,11 +272,23 @@ shell:
 unset APP_PW MIG_PW
 ```
 
+The backup role, once step 6 has made the tables: it reads them, and may change none.
+
+```bash
+read -rsp "Password of qpanel_${QENV}_backup: " BAK_PW && echo
+bak() { PGPASSWORD=$BAK_PW psql "$PG dbname=qpanel_$QENV user=qpanel_${QENV}_backup" -X -c "$1"; }
+bak 'SELECT count(*) FROM client'                                                  # a number
+bak "SELECT has_table_privilege('qpanel.client', 'INSERT, UPDATE, DELETE, TRUNCATE')"   # f
+unset BAK_PW
+```
+
 ## 5. Configure qPanel
 
 Every deployment has its own `.env.shared` (workspace root, template `env.shared.example`) and its own
 `BEs/qpanel-db-setup/.env` (template `env.example`). The migrator's URL goes **only** in
 `qpanel-db-setup`'s `.env`, never in `.env.shared`, so no service ever has DDL rights in its environment.
+The backup role's URL (`DATABASE_BACKUP_URL`) goes in neither: only the settings file of the machine that makes
+the dumps holds it (workspace `ops/backup/README.md`).
 
 **This PC** (`dev` and `test`):
 
@@ -327,18 +363,18 @@ Migrations are immutable once applied anywhere: to change a table, add a new mig
 
 The same in every environment, each on its own database only:
 
-| | `qpanel_<env>_migrator` | `qpanel_<env>_app` |
-|---|---|---|
-| Log in | yes, at most 5 connections | yes, at most 40 connections |
-| Superuser, create databases or roles, replication, bypass RLS | no | no |
-| Connect to `qpanel_<env>` | yes, as owner | yes (`CONNECT`, `TEMPORARY`) |
-| Connect to another environment's database | no | no |
-| Create, alter, drop tables in `qpanel` | yes | no |
-| `SELECT`, `INSERT`, `UPDATE`, `DELETE` rows | yes | yes, on every table the migrator creates, except Kysely's two bookkeeping tables (revoked) and `audit_event`, where it can only `INSERT` and `SELECT` |
-| Sequences | yes | `USAGE`, `SELECT` |
-| Functions | yes | `EXECUTE` on the migrator's functions; nobody else gets them by default |
-| `public` schema | closed | closed |
-| Session settings | `search_path=qpanel`, `timezone=UTC`, `lock_timeout=10s` | `search_path=qpanel`, `timezone=UTC`, `statement_timeout=15s`, `idle_in_transaction_session_timeout=60s` |
+| | `qpanel_<env>_migrator` | `qpanel_<env>_app` | `qpanel_<env>_backup` |
+|---|---|---|---|
+| Log in | yes, at most 5 connections | yes, at most 40 connections | yes, at most 3 connections |
+| Superuser, create databases or roles, replication, bypass RLS | no | no | no |
+| Connect to `qpanel_<env>` | yes, as owner | yes (`CONNECT`, `TEMPORARY`) | yes (`CONNECT` only) |
+| Connect to another environment's database | no | no | no |
+| Create, alter, drop tables in `qpanel` | yes | no | no |
+| `SELECT`, `INSERT`, `UPDATE`, `DELETE` rows | yes | yes, on every table the migrator creates, except Kysely's two bookkeeping tables (revoked) and `audit_event`, where it can only `INSERT` and `SELECT` | `SELECT` only, on every table, Kysely's two included |
+| Sequences | yes | `USAGE`, `SELECT` | `SELECT` |
+| Functions | yes | `EXECUTE` on the migrator's functions; nobody else gets them by default | no |
+| `public` schema | closed | closed | closed |
+| Session settings | `search_path=qpanel`, `timezone=UTC`, `lock_timeout=10s` | `search_path=qpanel`, `timezone=UTC`, `statement_timeout=15s`, `idle_in_transaction_session_timeout=60s` | `search_path=qpanel`, `timezone=UTC`, `default_transaction_read_only=on` |
 
 `REVOKE ALL ON DATABASE … FROM PUBLIC` keeps every other role on the server, superusers aside, out of each
 database.
@@ -363,7 +399,7 @@ together.
 
 ```sql
 DROP DATABASE IF EXISTS qpanel_dev WITH (FORCE);
-DROP ROLE IF EXISTS qpanel_dev_app, qpanel_dev_migrator;
+DROP ROLE IF EXISTS qpanel_dev_app, qpanel_dev_backup, qpanel_dev_migrator;
 ```
 
 `WITH (FORCE)` (PostgreSQL 13 or later) closes open connections first. If you added a rule for this

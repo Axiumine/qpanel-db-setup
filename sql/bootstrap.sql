@@ -1,4 +1,4 @@
--- qPanel — PostgreSQL bootstrap of ONE environment: its database and its two roles. Run it once per
+-- qPanel — PostgreSQL bootstrap of ONE environment: its database and its three roles. Run it once per
 -- environment, as a superuser, from any machine that reaches the server:
 --
 --   psql "host=postgres.gio.lan port=5432 dbname=postgres user=postgres sslmode=disable" \
@@ -18,15 +18,21 @@
 --   qpanel_<env>_app       LOGIN; data access only (SELECT/INSERT/UPDATE/DELETE, no DDL). Used by the
 --                          services: DATABASE_URL(_TEST). Because it owns nothing, a migration can make
 --                          `audit_event` append-only by revoking UPDATE/DELETE from it.
+--   qpanel_<env>_backup    LOGIN; reads every table and sequence of schema `qpanel`, today's and those a
+--                          later migration creates, and nothing else: no write, no DDL, no temporary table.
+--                          Used only by the nightly dump (the workspace's ops/backup): DATABASE_BACKUP_URL.
 --   qpanel_<env>           the database. Its schema is called `qpanel` in every environment, so the same
 --                          migrations run on all of them.
 --
--- Idempotent: rerunning it creates only what is missing and never touches an existing password.
+-- Idempotent: rerunning it creates only what is missing and never touches an existing password. An
+-- environment made before a role or a privilege was added to this file gets it from a rerun.
 --
 -- Passwords: for a role that has no password yet, psql asks for one at a hidden prompt (\password),
 -- hashes it with SCRAM on this machine and sends only the hash — the plaintext never reaches this file,
--- the shell history or the server log. Non-interactive use (CI) may pass -v migrator_password=… and
--- -v app_password=… instead; those are sent as plaintext SQL, so keep that to throwaway databases.
+-- the shell history or the server log. Non-interactive use (CI) may pass -v migrator_password=…,
+-- -v app_password=… and -v backup_password=… instead; those are sent as plaintext SQL, so keep that to
+-- throwaway databases. backup_password is optional there: a run that passes either of the other two is
+-- never asked for it, and without it a new backup role gets no password, so it cannot log in with one.
 --
 -- No TLS: the connection to postgres.gio.lan is plain TCP (owner decision); SCRAM keeps passwords off
 -- the wire, and stored secrets travel only as application-encrypted ciphertext.
@@ -54,11 +60,13 @@ SELECT :'env' IN ('dev', 'test', 'staging', 'prod') AS env_ok \gset
 \set db qpanel_ :env
 \set migrator :db _migrator
 \set app :db _app
+\set backup :db _backup
 
 -- 1. Roles -----------------------------------------------------------------------------------------
 
 SELECT NOT EXISTS (SELECT FROM pg_roles WHERE rolname = :'migrator') AS new_migrator,
-       NOT EXISTS (SELECT FROM pg_roles WHERE rolname = :'app') AS new_app
+       NOT EXISTS (SELECT FROM pg_roles WHERE rolname = :'app') AS new_app,
+       NOT EXISTS (SELECT FROM pg_roles WHERE rolname = :'backup') AS new_backup
 \gset
 
 \if :new_migrator
@@ -66,6 +74,10 @@ SELECT NOT EXISTS (SELECT FROM pg_roles WHERE rolname = :'migrator') AS new_migr
 \endif
 \if :new_app
   CREATE ROLE :"app" LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS CONNECTION LIMIT 40;
+\endif
+-- A dump takes one connection; the other two are for a person looking at what it sees.
+\if :new_backup
+  CREATE ROLE :"backup" LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS CONNECTION LIMIT 3;
 \endif
 
 ALTER ROLE :"migrator" SET search_path = qpanel;
@@ -77,10 +89,17 @@ ALTER ROLE :"app" SET timezone = 'UTC';
 ALTER ROLE :"app" SET statement_timeout = '15s';
 ALTER ROLE :"app" SET idle_in_transaction_session_timeout = '60s';
 
+-- Read-only by its privileges (section 3); the default below only makes a mistake fail earlier. No time
+-- limit: a dump takes as long as it takes.
+ALTER ROLE :"backup" SET search_path = qpanel;
+ALTER ROLE :"backup" SET timezone = 'UTC';
+ALTER ROLE :"backup" SET default_transaction_read_only = on;
+
 -- Ask for every role still without a password, not only the ones this run created: a mistyped
 -- confirmation stops the script after CREATE ROLE, and the rerun must ask again.
 SELECT NOT EXISTS (SELECT FROM pg_authid WHERE rolname = :'migrator' AND rolpassword IS NOT NULL) AS ask_migrator,
-       NOT EXISTS (SELECT FROM pg_authid WHERE rolname = :'app' AND rolpassword IS NOT NULL) AS ask_app
+       NOT EXISTS (SELECT FROM pg_authid WHERE rolname = :'app' AND rolpassword IS NOT NULL) AS ask_app,
+       NOT EXISTS (SELECT FROM pg_authid WHERE rolname = :'backup' AND rolpassword IS NOT NULL) AS ask_backup
 \gset
 
 \if :{?migrator_password}
@@ -95,6 +114,17 @@ SELECT NOT EXISTS (SELECT FROM pg_authid WHERE rolname = :'migrator' AND rolpass
 \elif :ask_app
   \echo 'Choose the password for' :app '(typed twice, hidden):'
   \password :app
+\endif
+
+-- A run that passes a password as a variable has nobody at a terminal (a service's CI written before this
+-- role existed passes the two above and no third): it is not asked for one, and the role is left without.
+\if :{?backup_password}
+  ALTER ROLE :"backup" PASSWORD :'backup_password';
+\elif :{?migrator_password}
+\elif :{?app_password}
+\elif :ask_backup
+  \echo 'Choose the password for' :backup '(typed twice, hidden):'
+  \password :backup
 \endif
 
 -- 2. Database --------------------------------------------------------------------------------------
@@ -114,6 +144,7 @@ SELECT NOT EXISTS (SELECT FROM pg_database WHERE datname = :'db') AS new_db,
 
 REVOKE ALL ON DATABASE :"db" FROM PUBLIC;
 GRANT CONNECT, TEMPORARY ON DATABASE :"db" TO :"app";
+GRANT CONNECT ON DATABASE :"db" TO :"backup";
 
 -- 3. Schema, extension and default privileges --------------------------------------------------------
 
@@ -131,12 +162,23 @@ ALTER DEFAULT PRIVILEGES FOR ROLE :"migrator" IN SCHEMA qpanel
 ALTER DEFAULT PRIVILEGES FOR ROLE :"migrator" IN SCHEMA qpanel
   GRANT EXECUTE ON FUNCTIONS TO :"app";
 
+-- The backup role: SELECT, which is what pg_dump needs to lock and to read a table or a sequence. Granted
+-- on what exists (a database migrated before the role did) and by default on what the migrator creates
+-- later. Not `pg_read_all_data`: that membership would read every database of the cluster.
+GRANT USAGE ON SCHEMA qpanel TO :"backup";
+GRANT SELECT ON ALL TABLES IN SCHEMA qpanel TO :"backup";
+GRANT SELECT ON ALL SEQUENCES IN SCHEMA qpanel TO :"backup";
+ALTER DEFAULT PRIVILEGES FOR ROLE :"migrator" IN SCHEMA qpanel
+  GRANT SELECT ON TABLES TO :"backup";
+ALTER DEFAULT PRIVILEGES FOR ROLE :"migrator" IN SCHEMA qpanel
+  GRANT SELECT ON SEQUENCES TO :"backup";
+
 -- 4. Report ----------------------------------------------------------------------------------------
 
 \connect postgres
 SELECT r.rolname, r.rolcanlogin AS login, r.rolsuper AS superuser, r.rolconnlimit AS conn_limit,
        r.rolpassword IS NOT NULL AS has_password
-FROM pg_authid r WHERE r.rolname IN (:'migrator', :'app') ORDER BY 1;
+FROM pg_authid r WHERE r.rolname IN (:'migrator', :'app', :'backup') ORDER BY 1;
 SELECT datname, pg_get_userbyid(datdba) AS owner FROM pg_database WHERE datname = :'db';
 
 -- 5. What to do next: pg_hba and the env lines of this environment ---------------------------------
@@ -145,15 +187,18 @@ SELECT format('DATABASE_URL%s=postgresql://%s:<password>@postgres.gio.lan:5432/%
               CASE :'env' WHEN 'test' THEN '_TEST' ELSE '' END, :'app', :'db') AS app_url,
        format('DATABASE_MIGRATOR_URL%s=postgresql://%s:<password>@postgres.gio.lan:5432/%s?sslmode=disable',
               CASE :'env' WHEN 'test' THEN '_TEST' ELSE '' END, :'migrator', :'db') AS migrator_url,
-       format('yarn migrate:up%s', CASE :'env' WHEN 'test' THEN ' --test' ELSE '' END) AS migrate_command
+       format('DATABASE_BACKUP_URL=postgresql://%s:<password>@postgres.gio.lan:5432/%s?sslmode=disable',
+              :'backup', :'db') AS backup_url,
+       format('yarn migrate:up%s', CASE :'env' WHEN 'test' THEN ' --test' ELSE '' END) AS migrate_command,
+       NOT EXISTS (SELECT FROM pg_authid WHERE rolname = :'backup' AND rolpassword IS NOT NULL) AS backup_unset
 \gset
 
 \echo
 \echo 'Next steps for' :env '(docs/postgres.md):'
 \echo
 \echo '1. pg_hba is managed by Patroni, not by hand. The cluster already has'
-\echo '   host all all 192.168.100.0/24 md5, which admits both roles: nothing to add unless the machine the'
-\echo '   environment runs on is outside that range (docs/postgres.md, step 3).'
+\echo '   host all all 192.168.100.0/24 md5, which admits the three roles: nothing to add unless a machine'
+\echo '   that connects as one of them is outside that range (docs/postgres.md, step 3).'
 \echo
 \echo '2. Put the passwords you just chose into these lines:'
 \echo
@@ -161,6 +206,13 @@ SELECT format('DATABASE_URL%s=postgresql://%s:<password>@postgres.gio.lan:5432/%
 \echo '     ' :app_url
 \echo '   BEs/qpanel-db-setup/.env (never in .env.shared):'
 \echo '     ' :migrator_url
+\echo '   the settings file of the machine that makes the dumps (workspace ops/backup/README.md), if there is one:'
+\echo '     ' :backup_url
 \echo
 \echo '3. Create the tables, from BEs/qpanel-db-setup (docs/postgres.md, step 6):'
 \echo '     ' :migrate_command
+\if :backup_unset
+  \echo
+  \echo 'No password is set for' :backup '- it cannot log in with one. Rerun with no password variable to be'
+  \echo 'asked for it, or with -v backup_password=<password>.'
+\endif
