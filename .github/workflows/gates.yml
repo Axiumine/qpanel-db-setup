@@ -38,6 +38,10 @@
 # Both bootstrap steps need no package.json. The package gates that follow need one: the moment
 # package.json exists every gate it declares is mandatory,
 # and `yarn test:cov` here runs against the PostgreSQL started below, not a unit-only subset.
+#
+# A push to main that changes only documentation since the latest successful run on main (ADR-032 of the
+# workspace) runs the SAST, advisory and lint gates and skips the datastores, types, tests and mutation: see the
+# step "Is this a documentation-only push".
 name: Gates
 
 on:
@@ -47,8 +51,10 @@ on:
     branches: ['main']
   workflow_call:
 
+# `actions: read` is for one step: the documentation-only decision reads the latest successful run of this file.
 permissions:
   contents: read
+  actions: read
 
 jobs:
   gates:
@@ -86,7 +92,44 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # The whole history: the documentation-only decision compares this commit with an older one.
+          fetch-depth: 0
           persist-credentials: false
+
+      - name: Is there a package yet
+        id: scaffold
+        run: |
+          if [ -f package.json ]; then
+            echo 'present=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'present=false' >> "$GITHUB_OUTPUT"
+            echo '::notice title=Pre-scaffold::No package.json yet, so the package gates are skipped. The PostgreSQL and Redis bootstrap checks run all the same.'
+          fi
+
+      - name: Set up node
+        if: steps.scaffold.outputs.present == 'true'
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+
+      # Documentation only? (ADR-032 of the workspace.) A push to main whose whole difference from the head of the latest
+      # SUCCESSFUL run of this file on main is documentation (a root *.md or a docs/**/*.md, added or changed as a plain file)
+      # skips every step below whose `if` reads this step's output. Never github.event.before: a code push whose run failed
+      # or was cancelled must not be hidden by a documentation push on top of it. A pull request, a tag, a release calling
+      # this file, an API or git error and a step that did not run: every step. The token is the job's own, with
+      # `actions: read`; the rule and the request are in .githooks/docs-only.sh.
+      - name: Is this a documentation-only push
+        id: docs
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          if bash .githooks/docs-only.sh ci; then
+            echo 'docs_only=true' >> "$GITHUB_OUTPUT"
+            echo '::notice title=Documentation only::Only the SAST, advisory and lint gates run: nothing that types, tests or builds.'
+          else
+            echo 'docs_only=false' >> "$GITHUB_OUTPUT"
+          fi
 
       # ---------------------------------------------------------------------------------------
       # PostgreSQL: sql/bootstrap.sql, twice.
@@ -97,6 +140,7 @@ jobs:
       # env as references, so they never sit on a line of their own in this file.
       # ---------------------------------------------------------------------------------------
       - name: Bootstrap PostgreSQL, first run (sql/bootstrap.sql -v env=test)
+        if: steps.docs.outputs.docs_only != 'true'
         run: >-
           docker exec -i ${{ job.services.postgres.id }}
           psql -U postgres -v ON_ERROR_STOP=1 -v env=test
@@ -105,6 +149,7 @@ jobs:
           -f - < sql/bootstrap.sql
 
       - name: Bootstrap PostgreSQL, second run (idempotent)
+        if: steps.docs.outputs.docs_only != 'true'
         run: >-
           docker exec -i ${{ job.services.postgres.id }}
           psql -U postgres -v ON_ERROR_STOP=1 -v env=test
@@ -113,6 +158,7 @@ jobs:
           -f - < sql/bootstrap.sql
 
       - name: Assert the roles, the database owner and the privileges
+        if: steps.docs.outputs.docs_only != 'true'
         env:
           PG_CONTAINER: ${{ job.services.postgres.id }}
         run: |
@@ -273,6 +319,7 @@ jobs:
       # script must still run to its end, ask nothing, and leave the new role without a password. Another
       # environment of the same throwaway server, after the assertions that count the roles of env=test.
       - name: Bootstrap without backup_password (the services' CI)
+        if: steps.docs.outputs.docs_only != 'true'
         env:
           PG_CONTAINER: ${{ job.services.postgres.id }}
         run: |
@@ -298,6 +345,7 @@ jobs:
       # bootstrap-acl.sh persists its user with `CONFIG REWRITE` and Redis refuses that without one.
       # ---------------------------------------------------------------------------------------
       - name: Start a three-master Redis cluster
+        if: steps.docs.outputs.docs_only != 'true'
         run: |
           set -euo pipefail
           image='redis:8.10.3@sha256:91cc9227bca4d2f717b1ad33d2ebba8127c16b0c2ca731dd9e6010d7629227a5'
@@ -354,6 +402,7 @@ jobs:
       # them, or answered the allowed/denied probe the wrong way. The output is counted as well, so a
       # script that exits 0 having checked fewer than three nodes still fails.
       - name: Bootstrap the Redis ACL user (redis/bootstrap-acl.sh dev default <nodes>)
+        if: steps.docs.outputs.docs_only != 'true'
         run: |
           set -euo pipefail
           out="$RUNNER_TEMP/redis-acl.out"
@@ -369,6 +418,7 @@ jobs:
           fi
 
       - name: Assert the ACL user works through the cluster, and only inside its prefix
+        if: steps.docs.outputs.docs_only != 'true'
         run: |
           set -uo pipefail
           # The whole answer, stdout and stderr together, and never only its last line: redis-cli writes an
@@ -402,22 +452,6 @@ jobs:
       # ---------------------------------------------------------------------------------------
       # The package gates. They need a package.json, which this repo does not have yet.
       # ---------------------------------------------------------------------------------------
-      - name: Is there a package yet
-        id: scaffold
-        run: |
-          if [ -f package.json ]; then
-            echo 'present=true' >> "$GITHUB_OUTPUT"
-          else
-            echo 'present=false' >> "$GITHUB_OUTPUT"
-            echo '::notice title=Pre-scaffold::No package.json yet, so the package gates are skipped. The PostgreSQL and Redis bootstrap checks above ran.'
-          fi
-
-      - name: Set up node
-        if: steps.scaffold.outputs.present == 'true'
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version-file: .nvmrc
-
       # ⚠️ No `cache: yarn`, deliberately. This workflow runs on pull requests from
       # anywhere, and a dependency cache is state one pull request writes and the next
       # reads — the one input to a security gate that a contributor could choose.
@@ -444,6 +478,7 @@ jobs:
       # the migration runner, the integration tests and Stryker read them from the environment. The
       # passwords are the job's own throwaway ones, and the published port is only known here.
       - name: Point the package at the throwaway PostgreSQL
+        if: steps.docs.outputs.docs_only != 'true'
         env:
           PG_PORT: ${{ job.services.postgres.ports['5432'] }}
         run: |
@@ -457,7 +492,7 @@ jobs:
       # `src/redis.mts` reads too. The password is the job's own throwaway one; there is no KEYGRIP_KEK here, the tests
       # mint one per test.
       - name: Point the package at the throwaway Redis cluster
-        if: steps.scaffold.outputs.present == 'true'
+        if: steps.docs.outputs.docs_only != 'true' && steps.scaffold.outputs.present == 'true'
         run: |
           {
             echo 'REDIS_IS_CLUSTER=1'
@@ -473,7 +508,7 @@ jobs:
       # The tests below revert and replay everything again, so this step proves the command line and the
       # tests prove the schema.
       - name: Apply the migrations (yarn migrate:up --test)
-        if: steps.scaffold.outputs.present == 'true'
+        if: steps.docs.outputs.docs_only != 'true' && steps.scaffold.outputs.present == 'true'
         run: |
           yarn migrate:up --test
           yarn migrate:status --test
@@ -483,7 +518,7 @@ jobs:
       # already there, and pg_dump then runs as that role, with its password, over the network (the image trusts
       # the loopback address, so the container's own address is used).
       - name: The backup role dumps a database migrated before it existed
-        if: steps.scaffold.outputs.present == 'true'
+        if: steps.docs.outputs.docs_only != 'true' && steps.scaffold.outputs.present == 'true'
         env:
           PG_CONTAINER: ${{ job.services.postgres.id }}
         run: |
@@ -554,15 +589,15 @@ jobs:
         run: yarn lint:check
 
       - name: Gate 4 - types (yarn typecheck)
-        if: steps.scripts.outputs.typecheck == 'true'
+        if: steps.docs.outputs.docs_only != 'true' && steps.scripts.outputs.typecheck == 'true'
         run: yarn typecheck
 
       - name: Gate 5 - migrations replay against PostgreSQL, coverage 100% (yarn test:cov)
-        if: steps.scripts.outputs.coverage == 'true'
+        if: steps.docs.outputs.docs_only != 'true' && steps.scripts.outputs.coverage == 'true'
         run: yarn test:cov
 
       - name: Gate 6 - mutation score 100 (yarn test:mutation)
-        if: steps.scripts.outputs.mutation == 'true'
+        if: steps.docs.outputs.docs_only != 'true' && steps.scripts.outputs.mutation == 'true'
         run: yarn test:mutation
 
       # The cluster is thrown away whatever happened above, cancelled and failed runs included.
