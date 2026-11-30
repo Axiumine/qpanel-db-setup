@@ -12,7 +12,7 @@ import { findUp, loadEnvFile } from './env.mts'
 // The two env files fill in what the shell did not export (direnv, CI), in the order the tests use: the
 // workspace's shared file (Redis, KEYGRIP_KEK, DATABASE_URL, found by walking up from this repo), then this
 // repo's own. Neither overrides an exported value. They are read here and nowhere else, and their values are
-// never printed.
+// never printed. What they leave unset may then come from Infisical (cli.mts, ADR-040).
 const shared = findUp('.env.shared', fileURLToPath(new URL('..', import.meta.url)))
 if (shared !== undefined) loadEnvFile(shared)
 loadEnvFile(new URL('../.env', import.meta.url))

@@ -1,3 +1,4 @@
+import type { InfisicalFetch } from '@thedoctorweb_agency/qpanel-common/config/infisical'
 import { createDatabase } from '@thedoctorweb_agency/qpanel-common/db/createDatabase'
 import type { Database } from '@thedoctorweb_agency/qpanel-common/db/schema'
 import { readMasterKeyRing } from '@thedoctorweb_agency/qpanel-common/encryption/masterKeyRing'
@@ -6,6 +7,7 @@ import type { Kysely } from 'kysely'
 import { type Invocation, type MasterKeyInvocation, parseInvocation, USAGE } from './arguments.mts'
 import { createMigration } from './create.mts'
 import { assertAppRole, assertMigratorRole, openDatabase } from './database.mts'
+import { loadFromInfisical } from './infisical.mts'
 import { runKeygrip } from './keygrip.mts'
 import { addVersion, mint, retire, rewrap } from './masterKey.mts'
 import { createMigrator, MIGRATIONS_DIR, type Output, runCommand } from './migrator.mts'
@@ -20,6 +22,8 @@ export interface CliContext {
   migrationsDir?: string
   /** How the `keygrip` commands reach Redis. The cluster client of `redis` unless a test hands in another. */
   openRedis?: OpenRedis
+  /** How Infisical is reached. Node's `fetch` unless a test hands in another. */
+  fetch?: InfisicalFetch
 }
 
 /** What an error says, with the children of an AggregateError (a refused connection on every address) spelled out. */
@@ -108,8 +112,19 @@ async function runMigration(
   }
 }
 
+/**
+ * Whether a command reads a variable Infisical may hold. The others (a new migration file, a key file made or extended, a
+ * run against the test database, whose `*_TEST` URL never comes from there) run with Infisical unreachable.
+ */
+function readsVariables(invocation: Invocation): boolean {
+  if ('test' in invocation && invocation.test) return false
+  if (invocation.command === 'create') return false
+  return invocation.command !== 'master-key' || invocation.action === 'rewrap' || invocation.action === 'retire'
+}
+
 async function execute(invocation: Invocation, context: CliContext, secrets: string[]): Promise<void> {
-  const { env, out, migrationsDir = MIGRATIONS_DIR, openRedis = openRedisCluster } = context
+  const { env, out, migrationsDir = MIGRATIONS_DIR, openRedis = openRedisCluster, fetch = globalThis.fetch } = context
+  if (readsVariables(invocation)) await loadFromInfisical(env, fetch, out)
   if (invocation.command === 'create') {
     out(`Created ${await createMigration(migrationsDir, invocation.name, new Date())}`)
   } else if (invocation.command === 'master-key') {

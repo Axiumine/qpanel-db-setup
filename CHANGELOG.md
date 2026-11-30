@@ -10,6 +10,19 @@ A new migration is a change to every service that installs the package: it reach
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-01
+
+Released as the tag `v0.6.0`. It carries the same migrations as 0.5.0.
+
+### Added
+
+- With the `INFISICAL_*` settings, `migrate`, `keygrip` and `master-key rewrap` / `retire` fill the variables they read and
+  that are unset from a self-hosted Infisical (README, "Infisical"; ADR-040). Never for a run with `--test`.
+
+### Changed
+
+- Takes `qpanel-common` 0.9.0, which carries the Infisical client.
+
 ## [0.5.0] - 2026-11-30
 
 Released as the tag `v0.5.0`. It carries every migration up to `20261130200000-create-server-ssh-access`.

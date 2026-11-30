@@ -35,6 +35,18 @@ the same commands `qpanel-db-setup migrate up|down|status [--test]`, and a check
 The runner connects only as a role named `*_migrator` and stops before doing anything otherwise. It never prints a connection
 URL or a password. The bookkeeping tables are `qpanel.kysely_migration` and `qpanel.kysely_migration_lock`.
 
+### Infisical
+
+With the five `INFISICAL_*` settings of the workspace's `env.shared.example`, the commands that read a variable
+(`migrate`, `keygrip`, `master-key rewrap` and `retire`) first fill what is still unset from the self-hosted Infisical:
+`DATABASE_MIGRATOR_URL`, `DATABASE_URL`, `KEYGRIP_KEK` and the `REDIS_*` names, from the folder `/shared`
+(`INFISICAL_SECRET_PATHS` names others). What is already set wins, the command prints the names it took, and a load that
+fails ends it before anything is touched. With `--test`, for `create`, `master-key mint` and `add-version`, Infisical is
+never asked (parent ADR-040).
+
+⚠️ The migrator's URL goes in a project of its own, never in one a service's identity can read: set that project's
+settings, and `INFISICAL_SECRET_PATHS=/`, for the migrating run only.
+
 ## Use from a service's CI
 
 A service's integration tests need the `qpanel` schema in a throwaway PostgreSQL 18.7 container. The runners hold a read-only npm
