@@ -129,13 +129,7 @@ async function afterAddVersion() {
   const plaintexts = new Map<string, string>()
   const old: StoredSecret[] = []
   for (const [index, purpose] of (
-    [
-      'db_account.password',
-      'app_database_user.password',
-      'db_account.password',
-      'app_database_user.password',
-      'db_account.password'
-    ] as const
+    ['db_account.password', 'app_database_user.password', 'ssh_user.otp', 'ssh_key.private_key', 'ssh_key.pin'] as const
   ).entries()) {
     const stored = await insertSecret(app, ring1, { plaintext: `old password ${String(index)} é☃`, purpose })
     plaintexts.set(stored.id, `old password ${String(index)} é☃`)

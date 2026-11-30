@@ -10,6 +10,27 @@ A new migration is a change to every service that installs the package: it reach
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-11-30
+
+Released as the tag `v0.5.0`. It carries every migration up to `20261130200000-create-server-ssh-access`.
+
+### Added
+
+- **The migration `20261130200000-create-server-ssh-access`** (parent ADR-039). `qpanel.ssh_access`: the address of a
+  server's SSH daemon, one row per server at most (`host`, `port` 22 by default, `knock_sequence` and
+  `knock_close_sequence` as `<port>/<tcp|udp>` lists of at most 16, `knock_delay_ms`, `knock_open_seconds`, `id_jump_user`:
+  the SSH user of another server it is reached through, which then cannot be deleted, nor can their server).
+  `qpanel.ssh_user`: accounts of a server, the name unique there, with `logins` (1 to 8 ways to log in, each a chain of at
+  most 4 of `publickey`, `password`, `keyboard-interactive`) and optional password and one-time secrets.
+  `qpanel.ssh_key`: keys of a user (`qpanel.ssh_key_kind`: `key`, `security_key`, `certificate`) with optional private key,
+  passphrase and PIN secrets. Deleting a server deletes all three and their secrets. Existing data is untouched; `down`
+  drops the tables, their functions and the enum. A database with this migration is one `qpanel-common` 0.8.0's `Database`
+  type describes.
+
+### Changed
+
+- Takes `qpanel-common` 0.8.0, so `master-key rewrap` re-wraps the SSH secrets: an older release refuses their purposes.
+
 ## [0.4.0] - 2026-11-30
 
 Released as the tag `v0.4.0`. It carries every migration up to `20261130120000-create-server`.

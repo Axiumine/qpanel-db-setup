@@ -849,6 +849,418 @@ describe('server, and where a service runs', () => {
   })
 })
 
+describe('SSH access to a server', () => {
+  const aServer = async (name = 'web1'): Promise<string> => server(await datacenter(`center of ${name}`), name)
+
+  const sshUser = (serverId: string, username = 'deploy', secrets: { password?: string; otp?: string } = {}): Promise<string> =>
+    id(sql`
+      INSERT INTO qpanel.ssh_user (id_server, username, logins, id_password_secret, id_otp_secret)
+      VALUES (${serverId}, ${username}, ARRAY['publickey'], ${secrets.password ?? null}, ${secrets.otp ?? null}) RETURNING id
+    `)
+
+  const sshKey = (
+    userId: string,
+    kind = 'key',
+    label = 'laptop',
+    secrets: { privateKey?: string; passphrase?: string; pin?: string } = {}
+  ): Promise<string> =>
+    id(sql`
+      INSERT INTO qpanel.ssh_key (id_ssh_user, kind, label, id_private_key_secret, id_passphrase_secret, id_pin_secret)
+      VALUES (${userId}, ${kind}::qpanel.ssh_key_kind, ${label}, ${secrets.privateKey ?? null}, ${secrets.passphrase ?? null},
+              ${secrets.pin ?? null}) RETURNING id
+    `)
+
+  const access = (serverId: string, jumpUser: string | null = null) =>
+    sql`INSERT INTO qpanel.ssh_access (id_server, host, id_jump_user) VALUES (${serverId}, 'web1.lan', ${jumpUser})`
+
+  const literal = (text: string) => sql`${sql.raw(text)}::text[]`
+
+  describe('ssh_access', () => {
+    it('gives a server one address, on port 22 with no knock and no jump unless said', async () => {
+      const serverId = await aServer()
+      await accepted(access(serverId))
+
+      expect(
+        await one(sql<Record<string, unknown>>`
+          SELECT port, knock_sequence, knock_close_sequence, knock_delay_ms, knock_open_seconds, id_jump_user FROM qpanel.ssh_access
+        `)
+      ).toEqual({
+        port: 22,
+        knock_sequence: [],
+        knock_close_sequence: [],
+        knock_delay_ms: null,
+        knock_open_seconds: null,
+        id_jump_user: null
+      })
+      await rejected(access(serverId), '23505', 'ssh_access_pkey')
+    })
+
+    it('needs a server that exists and a host', async () => {
+      await rejected(access(await sshUser(await aServer())), '23503', 'id_server')
+      await rejected(sql`INSERT INTO qpanel.ssh_access (host) VALUES ('web1')`, '23502')
+      await rejected(sql`INSERT INTO qpanel.ssh_access (id_server) VALUES (${await aServer('web2')})`, '23502')
+    })
+
+    it.each([
+      ['a name', 'db1'],
+      ['a full name', 'db-1.example.lan'],
+      ['an IPv4 address', '192.168.100.201'],
+      ['an IPv6 address', '2001:db8::1'],
+      ['the loopback IPv6 address', '::1'],
+      ['the longest one', 'a'.repeat(253)]
+    ])('takes %s as the host', async (_label, host) => {
+      await accepted(sql`INSERT INTO qpanel.ssh_access (id_server, host) VALUES (${await aServer()}, ${host})`)
+    })
+
+    it.each([
+      ['empty', ''],
+      ['one too long', 'a'.repeat(254)],
+      ['starting with a hyphen', '-oproxycommand'],
+      ['with a space', 'a b'],
+      ['with a user', 'root@db1'],
+      ['in capitals', 'DB1'],
+      ['in brackets', '[::1]'],
+      ['of two lines', 'db1\nport 1']
+    ])('refuses a host that is %s', async (_label, host) => {
+      await rejected(
+        sql`INSERT INTO qpanel.ssh_access (id_server, host) VALUES (${await aServer()}, ${host})`,
+        '23514',
+        'ssh_access_host'
+      )
+    })
+
+    it('takes a port from 1 to 65535', async () => {
+      await accepted(access(await aServer()))
+      for (const port of [1, 65_535]) await accepted(sql`UPDATE qpanel.ssh_access SET port = ${port}`)
+      for (const port of [0, 65_536]) {
+        await rejected(sql`UPDATE qpanel.ssh_access SET port = ${port}`, '23514', 'ssh_access_port_range')
+      }
+      await rejected(sql`UPDATE qpanel.ssh_access SET port = NULL`, '23502')
+    })
+
+    describe.each([['knock_sequence'], ['knock_close_sequence']])('the ports of %s', (column) => {
+      // A closing sequence needs an opening one.
+      const set = async (value: string) => {
+        await accepted(access(await aServer()))
+        await accepted(sql`UPDATE qpanel.ssh_access SET knock_sequence = ARRAY['1/tcp']`)
+
+        return sql`UPDATE qpanel.ssh_access SET ${sql.ref(column)} = ${literal(value)}`
+      }
+
+      it.each([
+        ['one port', `ARRAY['7000/tcp']`],
+        [
+          'several, in order',
+          `ARRAY['7000/udp', '1/tcp', '65535/udp', '9999/tcp', '10000/tcp', '60000/udp', '65000/tcp', '65500/tcp']`
+        ],
+        ['the same port twice', `ARRAY['7000/tcp', '7000/tcp']`],
+        ['sixteen', `array_fill('7000/tcp'::text, ARRAY[16])`]
+      ])('take %s', async (_label, value) => {
+        await accepted(await set(value))
+      })
+
+      it.each([
+        ['seventeen', `array_fill('7000/tcp'::text, ARRAY[17])`],
+        ['port 0', `ARRAY['0/tcp']`],
+        ['port 65536', `ARRAY['65536/tcp']`],
+        ['port 65540', `ARRAY['65540/tcp']`],
+        ['port 66000', `ARRAY['66000/tcp']`],
+        ['port 70000', `ARRAY['70000/tcp']`],
+        ['a leading zero', `ARRAY['07000/tcp']`],
+        ['no protocol', `ARRAY['7000']`],
+        ['another protocol', `ARRAY['7000/icmp']`],
+        ['capitals', `ARRAY['7000/TCP']`],
+        ['an empty entry', `ARRAY['']`],
+        ['a NULL', `ARRAY['7000/tcp', NULL]`],
+        ['two ports in one entry', `ARRAY['7000/tcp,8000/tcp']`],
+        ['a trailing comma', `ARRAY['7000/tcp,']`],
+        ['text around a port', `ARRAY[' 7000/tcp']`],
+        ['a bad second entry', `ARRAY['7000/tcp', 'x']`],
+        ['a list of lists', `ARRAY[ARRAY['7000/tcp'], ARRAY['8000/tcp']]`]
+      ])('refuse %s', async (_label, value) => {
+        await rejected(await set(value), '23514', `ssh_access_${column}`)
+      })
+
+      it('is never null', async () => {
+        await rejected(await set('NULL'), '23502')
+      })
+    })
+
+    it('keeps the closing sequence, the pause and the open time to a server that knocks', async () => {
+      await accepted(access(await aServer()))
+
+      await rejected(
+        sql`UPDATE qpanel.ssh_access SET knock_close_sequence = ARRAY['1/tcp']`,
+        '23514',
+        'ssh_access_knock_close_needs_sequence'
+      )
+      await rejected(sql`UPDATE qpanel.ssh_access SET knock_delay_ms = 1`, '23514', 'ssh_access_knock_delay_needs_sequence')
+      await rejected(sql`UPDATE qpanel.ssh_access SET knock_open_seconds = 1`, '23514', 'ssh_access_knock_open_needs_sequence')
+      await accepted(sql`
+        UPDATE qpanel.ssh_access SET knock_sequence = ARRAY['2/udp'], knock_close_sequence = ARRAY['1/tcp'],
+          knock_delay_ms = 1, knock_open_seconds = 1
+      `)
+    })
+
+    it.each([
+      ['knock_delay_ms', 0, 60_000, 'ssh_access_knock_delay_range'],
+      ['knock_open_seconds', 1, 86_400, 'ssh_access_knock_open_range']
+    ])('keeps %s from %i to %i', async (column, lowest, highest, constraint) => {
+      await accepted(access(await aServer()))
+      await accepted(sql`UPDATE qpanel.ssh_access SET knock_sequence = ARRAY['1/tcp']`)
+      const set = (value: number) => sql`UPDATE qpanel.ssh_access SET ${sql.ref(column)} = ${value}`
+
+      await accepted(set(lowest))
+      await accepted(set(highest))
+      await rejected(set(lowest - 1), '23514', constraint)
+      await rejected(set(highest + 1), '23514', constraint)
+    })
+
+    it('jumps through an SSH user that exists, who cannot be deleted, nor their server, while it does', async () => {
+      const [target, bastion] = [await aServer('target'), await aServer('bastion')]
+      const jumpUser = await sshUser(bastion)
+
+      await rejected(access(target, bastion), '23503', 'id_jump_user')
+      await accepted(access(target, jumpUser))
+
+      await rejected(sql`DELETE FROM qpanel.ssh_user WHERE id = ${jumpUser}`, '23001', 'id_jump_user')
+      await rejected(sql`DELETE FROM qpanel.server WHERE id = ${bastion}`, '23001', 'id_jump_user')
+
+      await accepted(sql`DELETE FROM qpanel.server WHERE id = ${target}`)
+      await accepted(sql`DELETE FROM qpanel.server WHERE id = ${bastion}`)
+    })
+  })
+
+  describe('ssh_user', () => {
+    it('has a name that is unique on its server, case included', async () => {
+      const [first, second] = [await aServer('one'), await aServer('two')]
+      await sshUser(first, 'Deploy')
+
+      await rejected(
+        sql`INSERT INTO qpanel.ssh_user (id_server, username, logins) VALUES (${first}, 'Deploy', ARRAY['password'])`,
+        '23505',
+        'ssh_user_id_server_username_unique'
+      )
+      await sshUser(first, 'deploy')
+      await sshUser(second, 'Deploy')
+    })
+
+    it('needs a server that exists, a name and a way to log in', async () => {
+      const serverId = await aServer()
+
+      await rejected(sql`INSERT INTO qpanel.ssh_user (username, logins) VALUES ('a', ARRAY['password'])`, '23502')
+      await rejected(sql`INSERT INTO qpanel.ssh_user (id_server, logins) VALUES (${serverId}, ARRAY['password'])`, '23502')
+      await rejected(sql`INSERT INTO qpanel.ssh_user (id_server, username) VALUES (${serverId}, 'a')`, '23502')
+      await rejected(
+        sql`INSERT INTO qpanel.ssh_user (id_server, username, logins) VALUES (uuidv7(), 'a', ARRAY['password'])`,
+        '23503',
+        'id_server'
+      )
+    })
+
+    it.each([
+      ['one letter', 'a'],
+      ['a directory user', 'CORP\\ada'],
+      ['a user of a domain', 'ada@corp.example'],
+      ['a machine account', 'host$'],
+      ['an underscore first', '_apt'],
+      ['the longest one', 'a'.repeat(128)]
+    ])('takes %s as the name', async (_label, name) => {
+      await sshUser(await aServer(), name)
+    })
+
+    it.each([
+      ['empty', ''],
+      ['one too long', 'a'.repeat(129)],
+      ['starting with a hyphen', '-x'],
+      ['starting with a dot', '.x'],
+      ['with a space', 'a b'],
+      ['with a quote', "a'b"],
+      ['with a colon', 'a:b'],
+      ['of two lines', 'a\nb']
+    ])('refuses a name that is %s', async (_label, name) => {
+      await rejected(
+        sql`INSERT INTO qpanel.ssh_user (id_server, username, logins) VALUES (${await aServer()}, ${name}, ARRAY['password'])`,
+        '23514',
+        'ssh_user_username'
+      )
+    })
+
+    it.each([
+      ['a key', `ARRAY['publickey']`],
+      ['a key then a password, or a password then a key', `ARRAY['publickey,password', 'password,publickey']`],
+      ['a one-time code after two keys', `ARRAY['publickey,publickey,keyboard-interactive']`],
+      ['four steps', `ARRAY['publickey,publickey,publickey,password']`],
+      ['eight ways', `array_fill('password'::text, ARRAY[8])`]
+    ])('takes %s as the ways to log in', async (_label, value) => {
+      await accepted(
+        sql`INSERT INTO qpanel.ssh_user (id_server, username, logins) VALUES (${await aServer()}, 'a', ${literal(value)})`
+      )
+    })
+
+    it.each([
+      ['no way', `'{}'`],
+      ['nine ways', `array_fill('password'::text, ARRAY[9])`],
+      ['five steps', `ARRAY['publickey,publickey,publickey,publickey,password']`],
+      ['an unknown method', `ARRAY['hostbased']`],
+      ['an unknown second way', `ARRAY['password', 'none']`],
+      ['an empty way', `ARRAY['']`],
+      ['an empty step', `ARRAY['publickey,']`],
+      ['two ways in one entry', `ARRAY['publickey;password']`],
+      ['a trailing separator', `ARRAY['password;']`],
+      ['a space between the steps', `ARRAY['publickey password']`],
+      ['capitals', `ARRAY['Password']`],
+      ['a NULL', `ARRAY['password', NULL]`],
+      ['a list of lists', `ARRAY[ARRAY['password'], ARRAY['publickey']]`]
+    ])('refuses %s as the ways to log in', async (_label, value) => {
+      await rejected(
+        sql`INSERT INTO qpanel.ssh_user (id_server, username, logins) VALUES (${await aServer()}, 'a', ${literal(value)})`,
+        '23514',
+        'ssh_user_logins'
+      )
+    })
+
+    it('goes with its server, and takes its secrets with it', async () => {
+      const serverId = await aServer()
+      const kept = await secret()
+      await sshUser(serverId, 'a', { password: await secret(), otp: await secret() })
+      await sshUser(serverId, 'b')
+
+      await accepted(sql`DELETE FROM qpanel.server WHERE id = ${serverId}`)
+
+      expect(await count('ssh_user')).toBe(0)
+      expect(await count('secret')).toBe(1)
+      expect(await count('secret', sql`id = ${kept}`)).toBe(1)
+    })
+
+    it.each([['password'], ['otp']] as const)('deletes the secret of its %s when it is deleted alone', async (column) => {
+      const userId = await sshUser(await aServer(), 'a', { [column]: await secret() })
+
+      await accepted(sql`DELETE FROM qpanel.ssh_user WHERE id = ${userId}`)
+
+      expect(await count('secret')).toBe(0)
+    })
+
+    it.each([['id_password_secret'], ['id_otp_secret']])(
+      'keeps the secret %s names, which no second user can name',
+      async (column) => {
+        const serverId = await aServer()
+        const secretId = await secret()
+        const userId = await sshUser(serverId, 'a')
+        const other = await sshUser(serverId, 'b')
+        const point = (user: string) => sql`UPDATE qpanel.ssh_user SET ${sql.ref(column)} = ${secretId} WHERE id = ${user}`
+        await accepted(point(userId))
+
+        await rejected(point(other), '23505', `ssh_user_${column}_unique`)
+        await rejected(sql`DELETE FROM qpanel.secret WHERE id = ${secretId}`, '23001', column)
+        await rejected(sql`UPDATE qpanel.ssh_user SET ${sql.ref(column)} = uuidv7() WHERE id = ${other}`, '23503', column)
+      }
+    )
+  })
+
+  describe('ssh_key', () => {
+    const aUser = async (): Promise<string> => sshUser(await aServer())
+
+    it('has a label that is unique for its user, and needs a user, a kind and a label', async () => {
+      const userId = await aUser()
+      await sshKey(userId, 'key', 'laptop')
+
+      await rejected(
+        sql`INSERT INTO qpanel.ssh_key (id_ssh_user, kind, label) VALUES (${userId}, 'certificate', 'laptop')`,
+        '23505',
+        'ssh_key_id_ssh_user_label_unique'
+      )
+      await sshKey(userId, 'key', 'Laptop')
+      await sshKey(await sshUser(await aServer('other')), 'key', 'laptop')
+      await rejected(sql`INSERT INTO qpanel.ssh_key (kind, label) VALUES ('key', 'x')`, '23502')
+      await rejected(sql`INSERT INTO qpanel.ssh_key (id_ssh_user, label) VALUES (${userId}, 'x')`, '23502')
+      await rejected(sql`INSERT INTO qpanel.ssh_key (id_ssh_user, kind) VALUES (${userId}, 'key')`, '23502')
+      await rejected(
+        sql`INSERT INTO qpanel.ssh_key (id_ssh_user, kind, label) VALUES (uuidv7(), 'key', 'x')`,
+        '23503',
+        'id_ssh_user'
+      )
+      await rejected(sql`INSERT INTO qpanel.ssh_key (id_ssh_user, kind, label) VALUES (${userId}, 'pgp', 'x')`, '22P02')
+    })
+
+    it('keeps a certificate to a certified key', async () => {
+      const userId = await aUser()
+      const insert = (kind: string, label: string) =>
+        sql`INSERT INTO qpanel.ssh_key (id_ssh_user, kind, label, certificate) VALUES (${userId}, ${kind}::qpanel.ssh_key_kind, ${label}, 'cert')`
+
+      await accepted(insert('certificate', 'a'))
+      await rejected(insert('key', 'b'), '23514', 'ssh_key_certificate_needs_kind')
+      await rejected(insert('security_key', 'c'), '23514', 'ssh_key_certificate_needs_kind')
+    })
+
+    it('keeps a PIN to a security key', async () => {
+      const userId = await aUser()
+
+      await sshKey(userId, 'security_key', 'a', { pin: await secret() })
+      for (const kind of ['key', 'certificate']) {
+        await rejected(
+          sql`INSERT INTO qpanel.ssh_key (id_ssh_user, kind, label, id_pin_secret) VALUES (${userId}, ${kind}::qpanel.ssh_key_kind, ${kind}, ${await secret()})`,
+          '23514',
+          'ssh_key_pin_needs_kind'
+        )
+      }
+    })
+
+    it('goes with its user and with its server, and takes its secrets with it', async () => {
+      const serverId = await aServer()
+      const userId = await sshUser(serverId)
+      const kept = await secret()
+      await sshKey(userId, 'security_key', 'a', { privateKey: await secret(), passphrase: await secret(), pin: await secret() })
+
+      await accepted(sql`DELETE FROM qpanel.server WHERE id = ${serverId}`)
+
+      expect(await count('ssh_key')).toBe(0)
+      expect(await count('secret')).toBe(1)
+      expect(await count('secret', sql`id = ${kept}`)).toBe(1)
+    })
+
+    it.each([['privateKey'], ['passphrase'], ['pin']] as const)(
+      'deletes the secret of its %s when it is deleted alone',
+      async (column) => {
+        const keyId = await sshKey(await aUser(), 'security_key', 'a', { [column]: await secret() })
+
+        await accepted(sql`DELETE FROM qpanel.ssh_key WHERE id = ${keyId}`)
+
+        expect(await count('secret')).toBe(0)
+      }
+    )
+
+    it.each([['id_private_key_secret'], ['id_passphrase_secret'], ['id_pin_secret']])(
+      'keeps the secret %s names, which no second key can name',
+      async (column) => {
+        const userId = await aUser()
+        const secretId = await secret()
+        const [first, second] = [await sshKey(userId, 'security_key', 'a'), await sshKey(userId, 'security_key', 'b')]
+        const point = (key: string) => sql`UPDATE qpanel.ssh_key SET ${sql.ref(column)} = ${secretId} WHERE id = ${key}`
+        await accepted(point(first))
+
+        await rejected(point(second), '23505', `ssh_key_${column}_unique`)
+        await rejected(sql`DELETE FROM qpanel.secret WHERE id = ${secretId}`, '23001', column)
+        await rejected(sql`UPDATE qpanel.ssh_key SET ${sql.ref(column)} = uuidv7() WHERE id = ${second}`, '23503', column)
+      }
+    )
+  })
+
+  it('is read and written by the app role', async () => {
+    const serverId = await aServer()
+    await accepted(
+      sql`INSERT INTO qpanel.ssh_user (id_server, username, logins) VALUES (${serverId}, 'a', ARRAY['password'])`,
+      app
+    )
+    await accepted(sql`INSERT INTO qpanel.ssh_key (id_ssh_user, kind, label) SELECT id, 'key', 'a' FROM qpanel.ssh_user`, app)
+    await accepted(sql`INSERT INTO qpanel.ssh_access (id_server, host) VALUES (${serverId}, 'web1')`, app)
+    await accepted(sql`UPDATE qpanel.ssh_access SET port = 23`, app)
+    await accepted(sql`DELETE FROM qpanel.server WHERE id = ${serverId}`, app)
+
+    expect(await count('ssh_user')).toBe(0)
+  })
+})
+
 describe('datacenter, db_instance and db_instance_node', () => {
   it('has a datacenter name and an instance name that are unique', async () => {
     await datacenter('Hetzner FSN1')
