@@ -13,6 +13,7 @@ app role on kysely_migration: none
 app role on kysely_migration_lock: none
 app role on registrar: DELETE, INSERT, SELECT, UPDATE
 app role on secret: DELETE, INSERT, SELECT, UPDATE
+app role on server: DELETE, INSERT, SELECT, UPDATE
 app role on service: DELETE, INSERT, SELECT, UPDATE
 app role on subdomain: DELETE, INSERT, SELECT, UPDATE
 app role on subdomain_app_database: DELETE, INSERT, SELECT, UPDATE
@@ -145,8 +146,16 @@ column secret.rotated_at: timestamp with time zone, null
 column secret.updated_at: timestamp with time zone, not null, default now()
 column secret.value_changed_at: timestamp with time zone, not null, default now()
 column secret.wrapped_dek: bytea, not null
+column server.created_at: timestamp with time zone, not null, default now()
+column server.id: uuid, not null, default uuidv7()
+column server.id_datacenter: uuid, not null
+column server.name: citext, not null
+column server.notes: text, null
+column server.updated_at: timestamp with time zone, not null, default now()
 column service.created_at: timestamp with time zone, not null, default now()
+column service.host: text, null
 column service.id: uuid, not null, default uuidv7()
+column service.id_server: uuid, null
 column service.id_subdomain: uuid, not null
 column service.invoice_frequency: invoice_frequency, null
 column service.name: text, not null
@@ -217,8 +226,14 @@ constraint registrar.registrar_icon_size_limit: CHECK ((octet_length(icon_bytes)
 constraint registrar.registrar_name_unique: UNIQUE (name)
 constraint registrar.registrar_pkey: PRIMARY KEY (id)
 constraint secret.secret_pkey: PRIMARY KEY (id)
+constraint server.id_datacenter: FOREIGN KEY (id_datacenter) REFERENCES datacenter(id) ON DELETE RESTRICT
+constraint server.server_id_datacenter_name_unique: UNIQUE (id_datacenter, name)
+constraint server.server_pkey: PRIMARY KEY (id)
+constraint service.id_server: FOREIGN KEY (id_server) REFERENCES server(id) ON DELETE RESTRICT
 constraint service.id_subdomain: FOREIGN KEY (id_subdomain) REFERENCES subdomain(id) ON DELETE CASCADE
 constraint service.service_billing_all_or_none: CHECK ((num_nulls(price_cents, invoice_frequency, payment_terms_days) = ANY (ARRAY[0, 3])))
+constraint service.service_host_address: CHECK (((host = 'localhost'::text) OR (pg_input_is_valid(host, 'inet'::text) AND (strpos(host, '/'::text) = 0))))
+constraint service.service_host_needs_server: CHECK (((host IS NULL) OR (id_server IS NOT NULL)))
 constraint service.service_id_subdomain_name_unique: UNIQUE (id_subdomain, name)
 constraint service.service_payment_terms_days_range: CHECK (((payment_terms_days >= 0) AND (payment_terms_days <= 365)))
 constraint service.service_pkey: PRIMARY KEY (id)
@@ -264,6 +279,13 @@ index domain_pkey: CREATE UNIQUE INDEX domain_pkey ON qpanel.domain USING btree 
 index registrar_name_unique: CREATE UNIQUE INDEX registrar_name_unique ON qpanel.registrar USING btree (name)
 index registrar_pkey: CREATE UNIQUE INDEX registrar_pkey ON qpanel.registrar USING btree (id)
 index secret_pkey: CREATE UNIQUE INDEX secret_pkey ON qpanel.secret USING btree (id)
+index server_id_datacenter_name_unique: CREATE UNIQUE INDEX server_id_datacenter_name_unique ON qpanel.server USING btree (id_datacenter, name)
+index server_pkey: CREATE UNIQUE INDEX server_pkey ON qpanel.server USING btree (id)
+index service_id_server_host_port_unique: CREATE UNIQUE INDEX service_id_server_host_port_unique ON qpanel.service USING btree (id_server, ((
+CASE host
+    WHEN 'localhost'::text THEN '127.0.0.1'::text
+    ELSE host
+END)::inet), port)
 index service_id_subdomain_name_unique: CREATE UNIQUE INDEX service_id_subdomain_name_unique ON qpanel.service USING btree (id_subdomain, name)
 index service_pkey: CREATE UNIQUE INDEX service_pkey ON qpanel.service USING btree (id)
 index subdomain_app_database_id_app_database_user_idx: CREATE INDEX subdomain_app_database_id_app_database_user_idx ON qpanel.subdomain_app_database USING btree (id_app_database_user)
@@ -284,6 +306,7 @@ trigger db_instance_node.db_instance_node_set_updated_at: CREATE TRIGGER db_inst
 trigger domain.domain_set_updated_at: CREATE TRIGGER domain_set_updated_at BEFORE UPDATE ON qpanel.domain FOR EACH ROW EXECUTE FUNCTION set_updated_at()
 trigger registrar.registrar_set_updated_at: CREATE TRIGGER registrar_set_updated_at BEFORE UPDATE ON qpanel.registrar FOR EACH ROW EXECUTE FUNCTION set_updated_at()
 trigger secret.secret_set_updated_at: CREATE TRIGGER secret_set_updated_at BEFORE UPDATE ON qpanel.secret FOR EACH ROW EXECUTE FUNCTION set_updated_at()
+trigger server.server_set_updated_at: CREATE TRIGGER server_set_updated_at BEFORE UPDATE ON qpanel.server FOR EACH ROW EXECUTE FUNCTION set_updated_at()
 trigger service.service_set_updated_at: CREATE TRIGGER service_set_updated_at BEFORE UPDATE ON qpanel.service FOR EACH ROW EXECUTE FUNCTION set_updated_at()
 trigger subdomain.subdomain_set_updated_at: CREATE TRIGGER subdomain_set_updated_at BEFORE UPDATE ON qpanel.subdomain FOR EACH ROW EXECUTE FUNCTION set_updated_at()
 trigger subdomain_app_database.subdomain_app_database_set_updated_at: CREATE TRIGGER subdomain_app_database_set_updated_at BEFORE UPDATE ON qpanel.subdomain_app_database FOR EACH ROW EXECUTE FUNCTION set_updated_at()

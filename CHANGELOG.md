@@ -10,6 +10,23 @@ A new migration is a change to every service that installs the package: it reach
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-11-30
+
+Released as the tag `v0.4.0`. It carries every migration up to `20261130120000-create-server`.
+
+### Added
+
+- **The migration `20261130120000-create-server`.** The table `qpanel.server`: a machine of a datacenter, with a `name`
+  (`qpanel.citext`, unique within its datacenter) and optional `notes`; a datacenter that has a server cannot be deleted.
+- `qpanel.service` gains `id_server` (optional; a server a service runs on cannot be deleted) and `host` (optional:
+  `localhost`, an IPv4 or an IPv6 address without a netmask, and only with a server: the check constraints
+  `service_host_address` and `service_host_needs_server`). The unique index `service_id_server_host_port_unique` allows one
+  service per server, host and port when all three are set; it compares the host as `inet` and reads `localhost` as
+  `127.0.0.1`. Existing services get neither value. `down` drops the columns and the table. A database with this migration is
+  one `qpanel-common` 0.7.0's `Database` type describes (`ServerTable`, `ServiceTable.idServer`, `ServiceTable.host`); older
+  services never name them and are unaffected.
+- A subdomain label may be `@` (the domain itself), one per domain: the schema already allowed it, and the tests now prove it.
+
 ## [0.3.0] - 2026-11-30
 
 Released as the tag `v0.3.0`. It carries every migration up to `20261130000000-db-instance-environments`.

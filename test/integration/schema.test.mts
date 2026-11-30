@@ -64,6 +64,8 @@ const client = (name = 'Acme Srl'): Promise<string> =>
   id(sql`INSERT INTO qpanel.client (legal_name) VALUES (${name}) RETURNING id`)
 const datacenter = (name = 'Hetzner FSN1'): Promise<string> =>
   id(sql`INSERT INTO qpanel.datacenter (name) VALUES (${name}) RETURNING id`)
+const server = (datacenterId: string, name = 'web1'): Promise<string> =>
+  id(sql`INSERT INTO qpanel.server (id_datacenter, name) VALUES (${datacenterId}, ${name}) RETURNING id`)
 const dbInstance = (name = 'postgres-main'): Promise<string> =>
   id(sql`
     INSERT INTO qpanel.db_instance (engine, name, topology, environments)
@@ -537,6 +539,20 @@ describe('subdomain and service', () => {
     await accepted(sql`INSERT INTO qpanel.subdomain (id_domain, label) VALUES (${second}, 'www')`)
   })
 
+  it('takes the label @, for the domain itself, once per domain', async () => {
+    const [registrarId, clientId] = [await registrar(), await client()]
+    const first = await domain(registrarId, clientId, 'one.example')
+    const second = await domain(registrarId, clientId, 'two.example')
+    await subdomain(first, '@')
+
+    await rejected(
+      sql`INSERT INTO qpanel.subdomain (id_domain, label) VALUES (${first}, '@')`,
+      '23505',
+      'subdomain_id_domain_label_unique'
+    )
+    await accepted(sql`INSERT INTO qpanel.subdomain (id_domain, label) VALUES (${second}, '@')`)
+  })
+
   it('takes an environment from the list, or none', async () => {
     const domainId = await domain(await registrar(), await client())
 
@@ -672,6 +688,164 @@ describe('subdomain and service', () => {
 
     expect(await count('subdomain')).toBe(0)
     expect(await count('service')).toBe(0)
+  })
+})
+
+describe('server, and where a service runs', () => {
+  /** A subdomain to put services under. */
+  const placed = async (): Promise<string> => subdomain(await domain(await registrar(), await client()))
+
+  const service = (subdomainId: string, name: string, serverId: string | null, host: string | null, port: number | null) =>
+    sql`INSERT INTO qpanel.service (id_subdomain, name, id_server, host, port) VALUES (${subdomainId}, ${name}, ${serverId}, ${host}, ${port})`
+
+  it('has a name that is unique within its datacenter, ignoring case', async () => {
+    const [first, second] = [await datacenter('One'), await datacenter('Two')]
+    await server(first, 'Web1')
+
+    await rejected(
+      sql`INSERT INTO qpanel.server (id_datacenter, name) VALUES (${first}, 'wEB1')`,
+      '23505',
+      'server_id_datacenter_name_unique'
+    )
+    await accepted(sql`INSERT INTO qpanel.server (id_datacenter, name) VALUES (${second}, 'Web1')`)
+    await accepted(sql`INSERT INTO qpanel.server (id_datacenter, name) VALUES (${first}, 'web2')`)
+    expect(await count('server', sql`name = 'WEB1'`)).toBe(2)
+  })
+
+  it('needs a datacenter that exists and a name, and takes notes or none', async () => {
+    const center = await datacenter()
+
+    await rejected(sql`INSERT INTO qpanel.server (name) VALUES ('web1')`, '23502')
+    await rejected(sql`INSERT INTO qpanel.server (id_datacenter) VALUES (${center})`, '23502')
+    await rejected(sql`INSERT INTO qpanel.server (id_datacenter, name) VALUES (uuidv7(), 'web1')`, '23503', 'id_datacenter')
+    await accepted(sql`INSERT INTO qpanel.server (id_datacenter, name, notes) VALUES (${center}, 'web1', 'rack 3')`)
+    expect(await count('server', sql`notes = 'rack 3'`)).toBe(1)
+  })
+
+  it('keeps a datacenter that has a server, and lets it go once the server is gone', async () => {
+    const center = await datacenter()
+    const serverId = await server(center)
+
+    await rejected(sql`DELETE FROM qpanel.datacenter WHERE id = ${center}`, '23001', 'id_datacenter')
+
+    await accepted(sql`DELETE FROM qpanel.server WHERE id = ${serverId}`)
+    await accepted(sql`DELETE FROM qpanel.datacenter WHERE id = ${center}`)
+  })
+
+  it('keeps a server a service runs on, and lets it go once the service is gone', async () => {
+    const subdomainId = await placed()
+    const serverId = await server(await datacenter())
+    await accepted(service(subdomainId, 'web', serverId, null, null))
+
+    await rejected(sql`DELETE FROM qpanel.server WHERE id = ${serverId}`, '23001', 'id_server')
+
+    await accepted(sql`DELETE FROM qpanel.subdomain WHERE id = ${subdomainId}`)
+    await accepted(sql`DELETE FROM qpanel.server WHERE id = ${serverId}`)
+  })
+
+  it('gives a service no server and no host by default, and takes a server that exists', async () => {
+    const subdomainId = await placed()
+    await accepted(sql`INSERT INTO qpanel.service (id_subdomain, name) VALUES (${subdomainId}, 'web')`)
+
+    expect(
+      await one(sql<{ id_server: string | null; host: string | null }>`SELECT id_server, host FROM qpanel.service`)
+    ).toEqual({ id_server: null, host: null })
+    await rejected(sql`UPDATE qpanel.service SET id_server = uuidv7()`, '23503', 'id_server')
+    await accepted(sql`UPDATE qpanel.service SET id_server = ${await server(await datacenter())}`)
+  })
+
+  it('takes a host only with a server, on insert and on update', async () => {
+    const subdomainId = await placed()
+    const serverId = await server(await datacenter())
+
+    await rejected(service(subdomainId, 'bad', null, '10.0.0.1', null), '23514', 'service_host_needs_server')
+    await accepted(service(subdomainId, 'web', serverId, '10.0.0.1', null))
+    await rejected(sql`UPDATE qpanel.service SET id_server = NULL`, '23514', 'service_host_needs_server')
+    await accepted(sql`UPDATE qpanel.service SET id_server = NULL, host = NULL`)
+  })
+
+  it.each(['localhost', '127.0.0.1', '10.0.0.1', '::1', '2001:db8::5', '::ffff:192.0.2.1'])(
+    'takes %s as a host, kept as written',
+    async (host) => {
+      await accepted(service(await placed(), 'web', await server(await datacenter()), host, 443))
+
+      expect(await one(sql<{ host: string }>`SELECT host FROM qpanel.service`)).toEqual({ host })
+    }
+  )
+
+  it.each([
+    ['an empty text', ''],
+    ['a host name', 'db1.example.test'],
+    ['localhost in capitals', 'Localhost'],
+    ['a netmask', '10.0.0.0/8'],
+    ['a whole address with a netmask', '10.0.0.1/32'],
+    ['an address with a port', '10.0.0.1:80'],
+    ['an address in brackets', '[::1]'],
+    ['an octet too large', '10.0.0.256'],
+    ['text around an address', ' 10.0.0.1 x']
+  ])('refuses %s as a host', async (_label, host) => {
+    await rejected(service(await placed(), 'web', await server(await datacenter()), host, 443), '23514', 'service_host_address')
+  })
+
+  it.each([
+    ['the same address', '10.0.0.1', '10.0.0.1'],
+    ['localhost twice', 'localhost', 'localhost'],
+    ['localhost and 127.0.0.1', 'localhost', '127.0.0.1'],
+    ['127.0.0.1 and localhost', '127.0.0.1', 'localhost'],
+    ['two spellings of one IPv6 address', '2001:db8::5', '2001:0DB8:0000:0000:0000:0000:0000:0005']
+  ])('refuses a second service on one server, port and %s', async (_label, first, second) => {
+    const subdomainId = await placed()
+    const serverId = await server(await datacenter())
+    await accepted(service(subdomainId, 'first', serverId, first, 443))
+
+    await rejected(service(subdomainId, 'second', serverId, second, 443), '23505', 'service_id_server_host_port_unique')
+  })
+
+  it('keeps one server, host and port unique across subdomains and when a row is updated', async () => {
+    const [registrarId, clientId] = [await registrar(), await client()]
+    const domainId = await domain(registrarId, clientId)
+    const [first, second] = [await subdomain(domainId, 'one'), await subdomain(domainId, 'two')]
+    const serverId = await server(await datacenter())
+    await accepted(service(first, 'web', serverId, '10.0.0.1', 443))
+    await accepted(service(second, 'web', serverId, '10.0.0.1', 8443))
+
+    await rejected(
+      sql`UPDATE qpanel.service SET port = 443 WHERE id_subdomain = ${second}`,
+      '23505',
+      'service_id_server_host_port_unique'
+    )
+  })
+
+  it('lets another server, host or port stand beside it, and a service that lacks the host or the port repeat', async () => {
+    const subdomainId = await placed()
+    const center = await datacenter()
+    const [first, second] = [await server(center, 'one'), await server(center, 'two')]
+
+    await accepted(service(subdomainId, 'base', first, '10.0.0.1', 443))
+    await accepted(service(subdomainId, 'other-server', second, '10.0.0.1', 443))
+    await accepted(service(subdomainId, 'other-host', first, '10.0.0.2', 443))
+    await accepted(service(subdomainId, 'other-port', first, '10.0.0.1', 80))
+    await accepted(service(subdomainId, 'ipv6-loopback', first, '::1', 443))
+    await accepted(service(subdomainId, 'ipv4-loopback', first, 'localhost', 443))
+    await accepted(service(subdomainId, 'no-port-1', first, '10.0.0.1', null))
+    await accepted(service(subdomainId, 'no-port-2', first, '10.0.0.1', null))
+    await accepted(service(subdomainId, 'no-host-1', first, null, 443))
+    await accepted(service(subdomainId, 'no-host-2', first, null, 443))
+    await accepted(service(subdomainId, 'no-server-1', null, null, 443))
+    await accepted(service(subdomainId, 'no-server-2', null, null, 443))
+  })
+
+  it('lets the app role create, read, change and delete servers, and place services on them', async () => {
+    const subdomainId = await placed()
+    const center = await datacenter()
+
+    await accepted(sql`INSERT INTO qpanel.server (id_datacenter, name) VALUES (${center}, 'web1')`, app)
+    await accepted(sql`UPDATE qpanel.server SET notes = 'x'`, app)
+    const { id: serverId } = await one(sql<{ id: string }>`SELECT id FROM qpanel.server`, app)
+    await accepted(service(subdomainId, 'web', serverId, 'localhost', 80), app)
+    await accepted(sql`DELETE FROM qpanel.service`, app)
+    await accepted(sql`DELETE FROM qpanel.server`, app)
+    expect(await count('server')).toBe(0)
   })
 })
 

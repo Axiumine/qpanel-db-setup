@@ -122,6 +122,7 @@ second kept by a `BEFORE UPDATE` trigger. The tables follow the workspace's
 | `…001800-billing-fields` | the enum `invoice_frequency`; `domain` loses `currency` (EUR only), `annual_fee_cents` becomes `price_cents`, and it gains `invoice_frequency` and `payment_terms_days`; `service` gains an optional price, frequency and payment terms, all or none (ADR-019) |
 | `…20261128000000-secret-value-changed-at` | `secret.value_changed_at`, when the value last changed (default `now()`, backfilled from `updated_at`); `master-key rewrap` never writes it |
 | `…20261130000000-db-instance-environments` | `db_instance.environment` becomes `environments text[]`: at least one of the four environments, none twice, no NULL (ADR-033); a shared instance gets all four |
+| `…20261130120000-create-server` | `server` (a machine of a datacenter, its name unique there ignoring case); `service` gains an optional `id_server` and `host` (`localhost`, IPv4 or IPv6, only with a server); server, host and port are unique together, `localhost` counting as `127.0.0.1` |
 
 A table that owns a secret (`db_account`, `app_database_user`) has an `AFTER DELETE` trigger that deletes its `secret` row, so a
 deleted account leaves no ciphertext behind. Foreign keys that point at a parent that owns its children cascade; every other one

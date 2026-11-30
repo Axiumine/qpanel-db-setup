@@ -1,6 +1,6 @@
 {
   "name": "@thedoctorweb_agency/qpanel-db-setup",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "qPanel PostgreSQL migrations and the runner that applies them",
   "homepage": "https://github.com/Axiumine/qpanel-db-setup#readme",
   "repository": {
