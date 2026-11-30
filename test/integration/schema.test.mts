@@ -65,7 +65,10 @@ const client = (name = 'Acme Srl'): Promise<string> =>
 const datacenter = (name = 'Hetzner FSN1'): Promise<string> =>
   id(sql`INSERT INTO qpanel.datacenter (name) VALUES (${name}) RETURNING id`)
 const dbInstance = (name = 'postgres-main'): Promise<string> =>
-  id(sql`INSERT INTO qpanel.db_instance (engine, name, topology) VALUES ('postgres', ${name}, 'standalone') RETURNING id`)
+  id(sql`
+    INSERT INTO qpanel.db_instance (engine, name, topology, environments)
+    VALUES ('postgres', ${name}, 'standalone', ARRAY['production']) RETURNING id
+  `)
 const secret = (): Promise<string> =>
   id(sql`
     INSERT INTO qpanel.secret (purpose, ciphertext, iv, auth_tag, wrapped_dek, key_version)
@@ -679,7 +682,7 @@ describe('datacenter, db_instance and db_instance_node', () => {
 
     await rejected(sql`INSERT INTO qpanel.datacenter (name) VALUES ('Hetzner FSN1')`, '23505', 'datacenter_name_unique')
     await rejected(
-      sql`INSERT INTO qpanel.db_instance (engine, name, topology) VALUES ('mysql', 'postgres-main', 'standalone')`,
+      sql`INSERT INTO qpanel.db_instance (engine, name, topology, environments) VALUES ('mysql', 'postgres-main', 'standalone', ARRAY['testing'])`,
       '23505',
       'db_instance_name_unique'
     )
@@ -692,31 +695,79 @@ describe('datacenter, db_instance and db_instance_node', () => {
     const list = values.split(', ')
     const insert = (value: string, name: string): RawBuilder<unknown> =>
       column === 'engine'
-        ? sql`INSERT INTO qpanel.db_instance (engine, name, topology) VALUES (${value}::qpanel.db_engine, ${name}, 'standalone')`
-        : sql`INSERT INTO qpanel.db_instance (engine, name, topology) VALUES ('postgres', ${name}, ${value}::qpanel.db_topology)`
+        ? sql`INSERT INTO qpanel.db_instance (engine, name, topology, environments) VALUES (${value}::qpanel.db_engine, ${name}, 'standalone', ARRAY['testing'])`
+        : sql`INSERT INTO qpanel.db_instance (engine, name, topology, environments) VALUES ('postgres', ${name}, ${value}::qpanel.db_topology, ARRAY['testing'])`
 
     for (const value of list) await accepted(insert(value, `${column}-${value}`))
     await rejected(insert('oracle', 'bad'), '22P02')
   })
 
-  it('defaults to no TLS, no params, shared by every environment, and requires an engine, a name and a topology', async () => {
+  it('defaults to no TLS and no params, and requires an engine, a name, a topology and its environments', async () => {
     const instance = await dbInstance()
+    const environments = sql`ARRAY['testing']`
 
     expect(
-      await one(
-        sql<{
-          tls: boolean
-          params: unknown
-          environment: string | null
-        }>`SELECT tls, params, environment FROM qpanel.db_instance WHERE id = ${instance}`
-      )
-    ).toEqual({ tls: false, params: {}, environment: null })
-    await rejected(sql`INSERT INTO qpanel.db_instance (name, topology) VALUES ('a', 'standalone')`, '23502')
-    await rejected(sql`INSERT INTO qpanel.db_instance (engine, topology) VALUES ('redis', 'standalone')`, '23502')
-    await rejected(sql`INSERT INTO qpanel.db_instance (engine, name) VALUES ('redis', 'a')`, '23502')
-    await accepted(
-      sql`UPDATE qpanel.db_instance SET environment = 'staging', params = '{"authSource": "admin"}' WHERE id = ${instance}`
+      await one(sql<{ tls: boolean; params: unknown }>`SELECT tls, params FROM qpanel.db_instance WHERE id = ${instance}`)
+    ).toEqual({ tls: false, params: {} })
+    await rejected(
+      sql`INSERT INTO qpanel.db_instance (name, topology, environments) VALUES ('a', 'standalone', ${environments})`,
+      '23502'
     )
+    await rejected(
+      sql`INSERT INTO qpanel.db_instance (engine, topology, environments) VALUES ('redis', 'standalone', ${environments})`,
+      '23502'
+    )
+    await rejected(
+      sql`INSERT INTO qpanel.db_instance (engine, name, environments) VALUES ('redis', 'a', ${environments})`,
+      '23502'
+    )
+    await rejected(sql`INSERT INTO qpanel.db_instance (engine, name, topology) VALUES ('redis', 'a', 'standalone')`, '23502')
+    await rejected(sql`UPDATE qpanel.db_instance SET environments = NULL WHERE id = ${instance}`, '23502')
+    await accepted(sql`UPDATE qpanel.db_instance SET params = '{"authSource": "admin"}' WHERE id = ${instance}`)
+  })
+
+  it.each([
+    ['one environment', ['development']],
+    ['two environments', ['testing', 'production']],
+    ['all four environments', ['development', 'testing', 'staging', 'production']],
+    ['an order of its own', ['production', 'development']]
+  ])('serves %s, written by the app role and read back as a list', async (_label, environments) => {
+    const instance = await dbInstance()
+
+    await accepted(
+      sql`UPDATE qpanel.db_instance SET environments = ${sql.val(environments)}::text[] WHERE id = ${instance}`,
+      app
+    )
+
+    expect(
+      await one(sql<{ environments: string[] }>`SELECT environments FROM qpanel.db_instance WHERE id = ${instance}`, app)
+    ).toEqual({ environments })
+  })
+
+  it.each([
+    ['an empty list', `'{}'`, 'db_instance_environments_not_empty'],
+    ['a name that is none of the four', `ARRAY['prod']`, 'db_instance_environments_known'],
+    ['a known name beside an unknown one', `ARRAY['production', 'qa']`, 'db_instance_environments_known'],
+    ['a name in capitals', `ARRAY['Production']`, 'db_instance_environments_known'],
+    ['an empty name', `ARRAY['']`, 'db_instance_environments_known'],
+    ['the same name twice', `ARRAY['testing', 'testing']`, 'db_instance_environments_no_duplicate'],
+    [
+      'all four and one again',
+      `ARRAY['development', 'testing', 'staging', 'production', 'development']`,
+      'db_instance_environments_no_duplicate'
+    ],
+    ['a NULL alone', `ARRAY[NULL]`, 'db_instance_environments_element_not_null'],
+    ['a NULL beside a name', `ARRAY['staging', NULL]`, 'db_instance_environments_element_not_null'],
+    ['a list of lists', `ARRAY[ARRAY['testing'], ARRAY['staging']]`, 'db_instance_environments_one_dimension']
+  ])('refuses %s as the environments, on insert and on update', async (_label, literal, constraint) => {
+    const environments = sql`${sql.raw(literal)}::text[]`
+    await rejected(
+      sql`INSERT INTO qpanel.db_instance (engine, name, topology, environments) VALUES ('redis', 'a', 'standalone', ${environments})`,
+      '23514',
+      constraint
+    )
+    const instance = await dbInstance()
+    await rejected(sql`UPDATE qpanel.db_instance SET environments = ${environments} WHERE id = ${instance}`, '23514', constraint)
   })
 
   it('takes a node port from 1 to 65535 and needs a host and both parents', async () => {

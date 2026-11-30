@@ -10,6 +10,10 @@ A new migration is a change to every service that installs the package: it reach
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-11-30
+
+Released as the tag `v0.3.0`. It carries every migration up to `20261130000000-db-instance-environments`.
+
 ### Added
 
 - `sql/bootstrap.sql` creates a third role per environment, `qpanel_<env>_backup`, for dumps: `SELECT` on every table and sequence of
@@ -20,6 +24,15 @@ A new migration is a change to every service that installs the package: it reach
 
 ### Changed
 
+- **Breaking for a service: the migration `20261130000000-db-instance-environments`** replaces `db_instance.environment`
+  (`qpanel.environment`, NULL for an instance shared by every environment) with `db_instance.environments text[] NOT NULL`, the
+  environments the instance serves (parent ADR-033). The table's check constraints require at least one value, only `development`,
+  `testing`, `staging` and `production`, no value twice, no NULL element and a list of one dimension. There is no default: whoever
+  inserts a row names its environments. An existing shared instance gets all four, any other the one it had, and no row's
+  `updated_at` moves. `down` goes back to one value: an instance with exactly one environment keeps it, one with several becomes
+  NULL (shared). A database with this migration is one `qpanel-common` 0.6.0's `Database` type describes
+  (`DbInstanceTable.environments`); a service that still names the old column fails against it. `subdomain.environment` is unchanged.
+- `@thedoctorweb_agency/qpanel-common` stays `^0.2.0`: nothing here reads the table.
 - Repo plumbing, **ships no change to the installed package's behaviour**: in a linked git worktree without its own env file, the hooks, `qodana.sh` and the tests read the main working tree's (ADR-029); the commit hook's secret guard also refuses a literal password or URL of the backup role (ADR-030).
 - Repo plumbing, **ships no change to the installed package's behaviour**: a pushed tag `v<version>` publishes it (`.github/workflows/release.yml`: the gates, a self-hosted pack job, one GitHub-hosted publish job with npm trusted publishing) and `gates.yml` can be called as a workflow.
 - Repo plumbing, **ships no change to the installed package's behaviour**: the commit hook's secret guard refuses a master key ring (by name and by content) and an age identity, and reads every staged file: a name git quotes, a link replaced by a file, a large file and a line with a NUL or a non-UTF-8 byte are scanned, and a `git diff` that fails refuses the commit.

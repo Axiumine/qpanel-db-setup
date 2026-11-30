@@ -95,7 +95,7 @@ column db_account.updated_at: timestamp with time zone, not null, default now()
 column db_account.username: text, not null
 column db_instance.created_at: timestamp with time zone, not null, default now()
 column db_instance.engine: db_engine, not null
-column db_instance.environment: environment, null
+column db_instance.environments: text[], not null
 column db_instance.id: uuid, not null, default uuidv7()
 column db_instance.name: text, not null
 column db_instance.notes: text, null
@@ -189,6 +189,15 @@ constraint db_account.db_account_id_secret_unique: UNIQUE (id_secret)
 constraint db_account.db_account_pkey: PRIMARY KEY (id)
 constraint db_account.id_db_instance: FOREIGN KEY (id_db_instance) REFERENCES db_instance(id) ON DELETE CASCADE
 constraint db_account.id_secret: FOREIGN KEY (id_secret) REFERENCES secret(id) ON DELETE RESTRICT
+constraint db_instance.db_instance_environments_element_not_null: CHECK (
+CASE
+    WHEN (array_ndims(environments) = 1) THEN (array_position(environments, NULL::text) IS NULL)
+    ELSE NULL::boolean
+END)
+constraint db_instance.db_instance_environments_known: CHECK ((environments <@ ARRAY['development'::text, 'testing'::text, 'staging'::text, 'production'::text]))
+constraint db_instance.db_instance_environments_no_duplicate: CHECK ((cardinality(environments) = ((((('development'::text = ANY (environments)))::integer + (('testing'::text = ANY (environments)))::integer) + (('staging'::text = ANY (environments)))::integer) + (('production'::text = ANY (environments)))::integer)))
+constraint db_instance.db_instance_environments_not_empty: CHECK ((cardinality(environments) > 0))
+constraint db_instance.db_instance_environments_one_dimension: CHECK ((array_ndims(environments) = 1))
 constraint db_instance.db_instance_name_unique: UNIQUE (name)
 constraint db_instance.db_instance_pkey: PRIMARY KEY (id)
 constraint db_instance_node.db_instance_node_pkey: PRIMARY KEY (id)

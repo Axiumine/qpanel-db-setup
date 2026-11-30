@@ -134,7 +134,7 @@ describe('the migrations, one at a time, against a real PostgreSQL', () => {
         value: row.value?.toISOString() ?? null
       }))
 
-    await succeeds(migrator.migrateToLatest())
+    await succeeds(migrator.migrateTo('20261128000000-secret-value-changed-at'))
     expect(await dates()).toEqual([
       { created: '2025-01-10T08:00:00.000Z', updated: '2025-03-05T09:30:00.000Z', value: '2025-03-05T09:30:00.000Z' },
       { created: '2025-02-01T00:00:00.000Z', updated: '2025-02-01T00:00:00.000Z', value: '2025-02-01T00:00:00.000Z' }
@@ -163,6 +163,53 @@ describe('the migrations, one at a time, against a real PostgreSQL', () => {
     expect(columns.rows).toEqual([])
     const kept = await sql<{ n: string }>`SELECT count(*) AS n FROM qpanel.secret`.execute(db)
     expect(kept.rows).toEqual([{ n: '2' }])
+
+    await revertAll(migrator)
+    await succeeds(migrator.migrateToLatest())
+  })
+
+  it('db-instance-environments turns a shared instance into all four, keeps the others and leaves updated_at alone, both ways', async () => {
+    await succeeds(migrator.migrateTo('20261128000000-secret-value-changed-at'))
+    await sql`
+      INSERT INTO qpanel.db_instance (engine, name, topology, environment, updated_at)
+      VALUES ('postgres', 'a-shared', 'standalone', NULL, '2025-01-10T08:00:00Z'),
+             ('postgres', 'b-development', 'standalone', 'development', '2025-02-01T00:00:00Z'),
+             ('postgres', 'c-testing', 'standalone', 'testing', '2025-03-05T09:30:00Z'),
+             ('postgres', 'd-staging', 'standalone', 'staging', '2025-04-01T00:00:00Z'),
+             ('postgres', 'e-production', 'standalone', 'production', '2025-05-01T00:00:00Z')
+    `.execute(db)
+    const all = ['development', 'testing', 'staging', 'production']
+    const instances = async (column: 'environment' | 'environments'): Promise<[string, unknown, string][]> =>
+      (
+        await sql<{ name: string; value: unknown; updated: Date }>`
+          SELECT name, ${sql.ref(column)} AS value, updated_at AS updated FROM qpanel.db_instance ORDER BY name
+        `.execute(db)
+      ).rows.map((row) => [row.name, row.value, row.updated.toISOString()])
+
+    await succeeds(migrator.migrateTo('20261130000000-db-instance-environments'))
+    expect(await instances('environments')).toEqual([
+      ['a-shared', all, '2025-01-10T08:00:00.000Z'],
+      ['b-development', ['development'], '2025-02-01T00:00:00.000Z'],
+      ['c-testing', ['testing'], '2025-03-05T09:30:00.000Z'],
+      ['d-staging', ['staging'], '2025-04-01T00:00:00.000Z'],
+      ['e-production', ['production'], '2025-05-01T00:00:00.000Z']
+    ])
+
+    // The trigger still moves updated_at on a real change. Two instances now serve what the old column cannot say.
+    await sql`UPDATE qpanel.db_instance SET environments = ARRAY['testing', 'staging'] WHERE name = 'c-testing'`.execute(db)
+    await sql`UPDATE qpanel.db_instance SET environments = ARRAY['testing'] WHERE name = 'd-staging'`.execute(db)
+    const changed = await instances('environments')
+    expect(new Date(changed[2]?.[2] ?? 0).getTime()).toBeGreaterThan(new Date('2026-01-01T00:00:00Z').getTime())
+
+    // Going back: one environment is kept, several (all four included) are shared, and no date moves.
+    await succeeds(migrator.migrateDown())
+    expect(await instances('environment')).toEqual([
+      ['a-shared', null, '2025-01-10T08:00:00.000Z'],
+      ['b-development', 'development', '2025-02-01T00:00:00.000Z'],
+      ['c-testing', null, changed[2]?.[2]],
+      ['d-staging', 'testing', changed[3]?.[2]],
+      ['e-production', 'production', '2025-05-01T00:00:00.000Z']
+    ])
 
     await revertAll(migrator)
     await succeeds(migrator.migrateToLatest())
