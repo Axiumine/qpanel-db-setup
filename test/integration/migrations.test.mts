@@ -215,6 +215,122 @@ describe('the migrations, one at a time, against a real PostgreSQL', () => {
     await succeeds(migrator.migrateToLatest())
   })
 
+  it('ssh-login-per-way gives each way the secrets and notes of its user, keeps the secret rows, and gives them back', async () => {
+    const before = '20261130200000-create-server-ssh-access'
+    await succeeds(migrator.migrateTo(before))
+    const { rows: servers } = await sql<{ id: string }>`
+      WITH center AS (INSERT INTO qpanel.datacenter (name) VALUES ('home') RETURNING id)
+      INSERT INTO qpanel.server (id_datacenter, name) SELECT id, 'web1' FROM center RETURNING id
+    `.execute(db)
+    const secret = async (byte: number): Promise<string> => {
+      const { rows } = await sql<{ id: string }>`
+        INSERT INTO qpanel.secret (purpose, ciphertext, iv, auth_tag, wrapped_dek, key_version)
+        VALUES ('ssh_user.password', ${Buffer.from([byte])}, ${Buffer.from([2])}, ${Buffer.from([3])}, ${Buffer.from([4])}, 1)
+        RETURNING id
+      `.execute(db)
+      return rows[0]?.id ?? ''
+    }
+    const [adaPassword, adaOtp, bobPassword, bobOtp] = [await secret(1), await secret(2), await secret(3), await secret(4)]
+    const secrets = async (): Promise<unknown[]> => (await sql`SELECT * FROM qpanel.secret ORDER BY ciphertext`.execute(db)).rows
+    const stored = await secrets()
+    const created = '2025-01-10T08:00:00.000Z'
+    const updated = '2025-03-05T09:30:00.000Z'
+    const adaWays = ['publickey', 'publickey,password', 'publickey,keyboard-interactive', 'password,keyboard-interactive']
+    const bobWays = ['publickey', 'publickey,publickey']
+    await sql`
+      INSERT INTO qpanel.ssh_user
+        (id_server, username, logins, id_password_secret, id_otp_secret, notes, created_at, updated_at)
+      VALUES
+        (${servers[0]?.id}, 'ada', ${adaWays}, ${adaPassword}, ${adaOtp}, 'ada notes', ${created}, ${updated}),
+        (${servers[0]?.id}, 'bob', ${bobWays}, ${bobPassword}, ${bobOtp}, NULL, ${created}, ${updated}),
+        (${servers[0]?.id}, 'cleo', ${['password']}, NULL, NULL, 'cleo notes', ${created}, ${updated})
+    `.execute(db)
+    const ways = async (): Promise<unknown[]> =>
+      (
+        await sql<{ created: Date; updated: Date }>`
+          SELECT u.username, l.position, l.methods, l.id_password_secret AS password, l.id_otp_secret AS otp, l.notes,
+                 l.created_at AS created, l.updated_at AS updated
+          FROM qpanel.ssh_login l JOIN qpanel.ssh_user u ON u.id = l.id_ssh_user ORDER BY u.username, l.position
+        `.execute(db)
+      ).rows.map((row) => ({ ...row, created: row.created.toISOString(), updated: row.updated.toISOString() }))
+    const way = (username: string, position: number, methods: string, rest: Record<string, string> = {}) => ({
+      username,
+      position,
+      methods,
+      password: null,
+      otp: null,
+      notes: null,
+      created,
+      updated,
+      ...rest
+    })
+
+    const after = '20261201000000-ssh-login-per-way'
+    await succeeds(migrator.migrateTo(after))
+    // The password to the first way that asks one, the one-time secret to the first with a prompt, else to the first way.
+    expect(await ways()).toEqual([
+      way('ada', 0, 'publickey', { notes: 'ada notes' }),
+      way('ada', 1, 'publickey,password', { password: adaPassword }),
+      way('ada', 2, 'publickey,keyboard-interactive', { otp: adaOtp }),
+      way('ada', 3, 'password,keyboard-interactive'),
+      way('bob', 0, 'publickey', { password: bobPassword, otp: bobOtp }),
+      way('bob', 1, 'publickey,publickey'),
+      way('cleo', 0, 'password', { notes: 'cleo notes' })
+    ])
+    expect(await secrets()).toEqual(stored)
+
+    // A way is stamped on an update. What the admin then moves is what going back reads.
+    const of = (username: string, position: number) =>
+      sql`position = ${position} AND id_ssh_user = (SELECT id FROM qpanel.ssh_user WHERE username = ${username})`
+    await sql`UPDATE qpanel.ssh_login SET id_password_secret = NULL WHERE ${of('ada', 1)}`.execute(db)
+    await sql`UPDATE qpanel.ssh_login SET id_password_secret = ${adaPassword} WHERE ${of('ada', 3)}`.execute(db)
+    await sql`UPDATE qpanel.ssh_login SET notes = 'second notes' WHERE ${of('ada', 2)}`.execute(db)
+    const { rows: moved } = await sql<{ later: boolean; kept: boolean }>`
+      SELECT updated_at > ${updated} AS later, created_at = ${created} AS kept FROM qpanel.ssh_login WHERE ${of('ada', 2)}
+    `.execute(db)
+    expect(moved).toEqual([{ later: true, kept: true }])
+
+    await succeeds(migrator.migrateTo(before))
+    const users = async (): Promise<unknown[]> =>
+      (
+        await sql<{ updated: Date }>`
+          SELECT username, logins, id_password_secret AS password, id_otp_secret AS otp, notes, updated_at AS updated
+          FROM qpanel.ssh_user ORDER BY username
+        `.execute(db)
+      ).rows.map((row) => ({ ...row, updated: row.updated.toISOString() }))
+    expect(await users()).toEqual([
+      { username: 'ada', logins: adaWays, password: adaPassword, otp: adaOtp, notes: 'ada notes\n\nsecond notes', updated },
+      { username: 'bob', logins: bobWays, password: bobPassword, otp: bobOtp, notes: null, updated },
+      { username: 'cleo', logins: ['password'], password: null, otp: null, notes: 'cleo notes', updated }
+    ])
+    expect(await secrets()).toEqual(stored)
+    const trigger = await sql<{ tgenabled: string }>`
+      SELECT tgenabled FROM pg_trigger WHERE tgrelid = 'qpanel.ssh_user'::regclass AND tgname = 'ssh_user_set_updated_at'
+    `.execute(db)
+    expect(trigger.rows).toEqual([{ tgenabled: 'O' }])
+
+    // A second password, or a second one-time secret, has no place in the old columns: nothing is reverted, nothing is lost.
+    await succeeds(migrator.migrateTo(after))
+    const extra = await secret(5)
+    for (const column of ['id_password_secret', 'id_otp_secret']) {
+      await sql`UPDATE qpanel.ssh_login SET ${sql.ref(column)} = ${extra} WHERE ${of('ada', 3)}`.execute(db)
+      const kept = await ways()
+
+      const { error } = await migrator.migrateTo(before)
+
+      expect(error).toMatchObject({
+        code: 'P0001',
+        message: 'an SSH user keeps two passwords or two one-time code secrets: remove all but one of each first'
+      })
+      expect(await ways()).toEqual(kept)
+      expect(await secrets()).toHaveLength(5)
+      await sql`UPDATE qpanel.ssh_login SET ${sql.ref(column)} = NULL WHERE ${of('ada', 3)}`.execute(db)
+    }
+
+    await revertAll(migrator)
+    await succeeds(migrator.migrateToLatest())
+  })
+
   it('records every applied migration in qpanel.kysely_migration, and nothing else is a bookkeeping table', async () => {
     const names = (await migrator.getMigrations()).map((migration) => migration.name)
     const { rows } = await sql<{ name: string }>`SELECT name FROM qpanel.kysely_migration ORDER BY name`.execute(db)

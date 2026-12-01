@@ -10,8 +10,21 @@ A new migration is a change to every service that installs the package: it reach
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-01
+
+Released as the tag `v0.7.0`.
+
+### Added
+
+- Migration `20261201000000-ssh-login-per-way` (parent ADR-043): table `ssh_login`, a way to log in of an SSH user with its own
+  password, one-time code secret and notes. It is filled from `ssh_user`, which loses `logins`, `id_password_secret`,
+  `id_otp_secret` and `notes`. The password goes to the first way that asks a password, the one-time code secret to the first with
+  `keyboard-interactive` (each to the first way when none does), the notes to the first way; no `secret` row is touched. Reverting
+  it refuses while a user keeps two passwords or two one-time code secrets.
+
 ### Changed
 
+- Takes `qpanel-common` 0.10.0, whose `Database` type has the new table.
 - A run with `--test` asks Infisical for the one `*_TEST` URL it reads when that has no value (README, "Infisical"; ADR-041).
 - The gates take a test setting or `QODANA_TOKEN` that no env file holds from Infisical. No change to the package.
 

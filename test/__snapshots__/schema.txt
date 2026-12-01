@@ -17,6 +17,7 @@ app role on server: DELETE, INSERT, SELECT, UPDATE
 app role on service: DELETE, INSERT, SELECT, UPDATE
 app role on ssh_access: DELETE, INSERT, SELECT, UPDATE
 app role on ssh_key: DELETE, INSERT, SELECT, UPDATE
+app role on ssh_login: DELETE, INSERT, SELECT, UPDATE
 app role on ssh_user: DELETE, INSERT, SELECT, UPDATE
 app role on subdomain: DELETE, INSERT, SELECT, UPDATE
 app role on subdomain_app_database: DELETE, INSERT, SELECT, UPDATE
@@ -189,13 +190,18 @@ column ssh_key.label: text, not null
 column ssh_key.location: text, null
 column ssh_key.public_key: text, null
 column ssh_key.updated_at: timestamp with time zone, not null, default now()
+column ssh_login.created_at: timestamp with time zone, not null, default now()
+column ssh_login.id: uuid, not null, default uuidv7()
+column ssh_login.id_otp_secret: uuid, null
+column ssh_login.id_password_secret: uuid, null
+column ssh_login.id_ssh_user: uuid, not null
+column ssh_login.methods: text, not null
+column ssh_login.notes: text, null
+column ssh_login.position: integer, not null
+column ssh_login.updated_at: timestamp with time zone, not null, default now()
 column ssh_user.created_at: timestamp with time zone, not null, default now()
 column ssh_user.id: uuid, not null, default uuidv7()
-column ssh_user.id_otp_secret: uuid, null
-column ssh_user.id_password_secret: uuid, null
 column ssh_user.id_server: uuid, not null
-column ssh_user.logins: text[], not null
-column ssh_user.notes: text, null
 column ssh_user.updated_at: timestamp with time zone, not null, default now()
 column ssh_user.username: text, not null
 column subdomain.created_at: timestamp with time zone, not null, default now()
@@ -296,13 +302,17 @@ constraint ssh_key.ssh_key_id_private_key_secret_unique: UNIQUE (id_private_key_
 constraint ssh_key.ssh_key_id_ssh_user_label_unique: UNIQUE (id_ssh_user, label)
 constraint ssh_key.ssh_key_pin_needs_kind: CHECK (((id_pin_secret IS NULL) OR (kind = 'security_key'::ssh_key_kind)))
 constraint ssh_key.ssh_key_pkey: PRIMARY KEY (id)
-constraint ssh_user.id_otp_secret: FOREIGN KEY (id_otp_secret) REFERENCES secret(id) ON DELETE RESTRICT
-constraint ssh_user.id_password_secret: FOREIGN KEY (id_password_secret) REFERENCES secret(id) ON DELETE RESTRICT
+constraint ssh_login.id_otp_secret: FOREIGN KEY (id_otp_secret) REFERENCES secret(id) ON DELETE RESTRICT
+constraint ssh_login.id_password_secret: FOREIGN KEY (id_password_secret) REFERENCES secret(id) ON DELETE RESTRICT
+constraint ssh_login.id_ssh_user: FOREIGN KEY (id_ssh_user) REFERENCES ssh_user(id) ON DELETE CASCADE
+constraint ssh_login.ssh_login_id_otp_secret_unique: UNIQUE (id_otp_secret)
+constraint ssh_login.ssh_login_id_password_secret_unique: UNIQUE (id_password_secret)
+constraint ssh_login.ssh_login_id_ssh_user_position_unique: UNIQUE (id_ssh_user, "position") DEFERRABLE INITIALLY DEFERRED
+constraint ssh_login.ssh_login_methods: CHECK ((methods ~ '^(publickey|password|keyboard-interactive)(,(publickey|password|keyboard-interactive)){0,3}$'::text))
+constraint ssh_login.ssh_login_pkey: PRIMARY KEY (id)
+constraint ssh_login.ssh_login_position_range: CHECK ((("position" >= 0) AND ("position" <= 7)))
 constraint ssh_user.id_server: FOREIGN KEY (id_server) REFERENCES server(id) ON DELETE CASCADE
-constraint ssh_user.ssh_user_id_otp_secret_unique: UNIQUE (id_otp_secret)
-constraint ssh_user.ssh_user_id_password_secret_unique: UNIQUE (id_password_secret)
 constraint ssh_user.ssh_user_id_server_username_unique: UNIQUE (id_server, username)
-constraint ssh_user.ssh_user_logins: CHECK (((array_ndims(logins) = 1) AND (array_to_string(logins, ';'::text, '?'::text) ~ ('^(publickey|password|keyboard-interactive)(,(publickey|password|keyboard-interactive)){0,3}'::text || '(;(publickey|password|keyboard-interactive)(,(publickey|password|keyboard-interactive)){0,3}){0,7}$'::text)) AND (cardinality(logins) = cardinality(string_to_array(array_to_string(logins, ';'::text, '?'::text), ';'::text)))))
 constraint ssh_user.ssh_user_pkey: PRIMARY KEY (id)
 constraint ssh_user.ssh_user_username: CHECK ((username ~ '^[A-Za-z0-9_][A-Za-z0-9_.@\\$-]{0,127}$'::text))
 constraint subdomain.id_domain: FOREIGN KEY (id_domain) REFERENCES domain(id) ON DELETE CASCADE
@@ -318,7 +328,7 @@ enum invoice_frequency: monthly, quarterly, semiannual, annual, one_off
 enum ssh_key_kind: key, security_key, certificate
 function delete_owned_secret: CREATE OR REPLACE FUNCTION qpanel.delete_owned_secret() RETURNS trigger LANGUAGE plpgsql AS $function$ BEGIN DELETE FROM qpanel.secret WHERE id = OLD.id_secret; RETURN NULL; END $function$ 
 function delete_ssh_key_secrets: CREATE OR REPLACE FUNCTION qpanel.delete_ssh_key_secrets() RETURNS trigger LANGUAGE plpgsql AS $function$ BEGIN DELETE FROM qpanel.secret WHERE id IN (OLD.id_private_key_secret, OLD.id_passphrase_secret, OLD.id_pin_secret); RETURN NULL; END $function$ 
-function delete_ssh_user_secrets: CREATE OR REPLACE FUNCTION qpanel.delete_ssh_user_secrets() RETURNS trigger LANGUAGE plpgsql AS $function$ BEGIN DELETE FROM qpanel.secret WHERE id IN (OLD.id_password_secret, OLD.id_otp_secret); RETURN NULL; END $function$ 
+function delete_ssh_login_secrets: CREATE OR REPLACE FUNCTION qpanel.delete_ssh_login_secrets() RETURNS trigger LANGUAGE plpgsql AS $function$ BEGIN DELETE FROM qpanel.secret WHERE id IN (OLD.id_password_secret, OLD.id_otp_secret); RETURN NULL; END $function$ 
 function set_updated_at: CREATE OR REPLACE FUNCTION qpanel.set_updated_at() RETURNS trigger LANGUAGE plpgsql AS $function$ BEGIN NEW.updated_at := now(); RETURN NEW; END $function$ 
 index admin_email_unique: CREATE UNIQUE INDEX admin_email_unique ON qpanel.admin USING btree (email)
 index admin_pkey: CREATE UNIQUE INDEX admin_pkey ON qpanel.admin USING btree (id)
@@ -364,8 +374,10 @@ index ssh_key_id_pin_secret_unique: CREATE UNIQUE INDEX ssh_key_id_pin_secret_un
 index ssh_key_id_private_key_secret_unique: CREATE UNIQUE INDEX ssh_key_id_private_key_secret_unique ON qpanel.ssh_key USING btree (id_private_key_secret)
 index ssh_key_id_ssh_user_label_unique: CREATE UNIQUE INDEX ssh_key_id_ssh_user_label_unique ON qpanel.ssh_key USING btree (id_ssh_user, label)
 index ssh_key_pkey: CREATE UNIQUE INDEX ssh_key_pkey ON qpanel.ssh_key USING btree (id)
-index ssh_user_id_otp_secret_unique: CREATE UNIQUE INDEX ssh_user_id_otp_secret_unique ON qpanel.ssh_user USING btree (id_otp_secret)
-index ssh_user_id_password_secret_unique: CREATE UNIQUE INDEX ssh_user_id_password_secret_unique ON qpanel.ssh_user USING btree (id_password_secret)
+index ssh_login_id_otp_secret_unique: CREATE UNIQUE INDEX ssh_login_id_otp_secret_unique ON qpanel.ssh_login USING btree (id_otp_secret)
+index ssh_login_id_password_secret_unique: CREATE UNIQUE INDEX ssh_login_id_password_secret_unique ON qpanel.ssh_login USING btree (id_password_secret)
+index ssh_login_id_ssh_user_position_unique: CREATE UNIQUE INDEX ssh_login_id_ssh_user_position_unique ON qpanel.ssh_login USING btree (id_ssh_user, "position")
+index ssh_login_pkey: CREATE UNIQUE INDEX ssh_login_pkey ON qpanel.ssh_login USING btree (id)
 index ssh_user_id_server_username_unique: CREATE UNIQUE INDEX ssh_user_id_server_username_unique ON qpanel.ssh_user USING btree (id_server, username)
 index ssh_user_pkey: CREATE UNIQUE INDEX ssh_user_pkey ON qpanel.ssh_user USING btree (id)
 index subdomain_app_database_id_app_database_user_idx: CREATE INDEX subdomain_app_database_id_app_database_user_idx ON qpanel.subdomain_app_database USING btree (id_app_database_user)
@@ -391,7 +403,8 @@ trigger service.service_set_updated_at: CREATE TRIGGER service_set_updated_at BE
 trigger ssh_access.ssh_access_set_updated_at: CREATE TRIGGER ssh_access_set_updated_at BEFORE UPDATE ON qpanel.ssh_access FOR EACH ROW EXECUTE FUNCTION set_updated_at()
 trigger ssh_key.ssh_key_delete_secrets: CREATE TRIGGER ssh_key_delete_secrets AFTER DELETE ON qpanel.ssh_key FOR EACH ROW EXECUTE FUNCTION delete_ssh_key_secrets()
 trigger ssh_key.ssh_key_set_updated_at: CREATE TRIGGER ssh_key_set_updated_at BEFORE UPDATE ON qpanel.ssh_key FOR EACH ROW EXECUTE FUNCTION set_updated_at()
-trigger ssh_user.ssh_user_delete_secrets: CREATE TRIGGER ssh_user_delete_secrets AFTER DELETE ON qpanel.ssh_user FOR EACH ROW EXECUTE FUNCTION delete_ssh_user_secrets()
+trigger ssh_login.ssh_login_delete_secrets: CREATE TRIGGER ssh_login_delete_secrets AFTER DELETE ON qpanel.ssh_login FOR EACH ROW EXECUTE FUNCTION delete_ssh_login_secrets()
+trigger ssh_login.ssh_login_set_updated_at: CREATE TRIGGER ssh_login_set_updated_at BEFORE UPDATE ON qpanel.ssh_login FOR EACH ROW EXECUTE FUNCTION set_updated_at()
 trigger ssh_user.ssh_user_set_updated_at: CREATE TRIGGER ssh_user_set_updated_at BEFORE UPDATE ON qpanel.ssh_user FOR EACH ROW EXECUTE FUNCTION set_updated_at()
 trigger subdomain.subdomain_set_updated_at: CREATE TRIGGER subdomain_set_updated_at BEFORE UPDATE ON qpanel.subdomain FOR EACH ROW EXECUTE FUNCTION set_updated_at()
 trigger subdomain_app_database.subdomain_app_database_set_updated_at: CREATE TRIGGER subdomain_app_database_set_updated_at BEFORE UPDATE ON qpanel.subdomain_app_database FOR EACH ROW EXECUTE FUNCTION set_updated_at()

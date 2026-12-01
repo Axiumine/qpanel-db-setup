@@ -1251,14 +1251,14 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@thedoctorweb_agency/qpanel-common@npm:^0.9.0":
-  version: 0.9.0
-  resolution: "@thedoctorweb_agency/qpanel-common@npm:0.9.0"
+"@thedoctorweb_agency/qpanel-common@npm:^0.10.0":
+  version: 0.10.0
+  resolution: "@thedoctorweb_agency/qpanel-common@npm:0.10.0"
   dependencies:
     "@types/pg": "npm:^8.23.1"
     kysely: "npm:^0.29.9"
     pg: "npm:^8.23.1"
-  checksum: 10c0/2337d52aa5c6dbc278bbf74c6583cf1e9361106daea2e169afcc1b88511942bb8ed76d781d07cb7559e9d9b4d4a419ad5df1d8ec55dd04fa9b8ebeedc50c9ce4
+  checksum: 10c0/fdf5bae047c2ec9eddcb953838be8840e4cb538ed4ab536aef804c6b8eaff29f6d9aab1472e795a31b514e0effb1f0af2628afe6f06d9445247eab845665b7e5
   languageName: node
   linkType: hard
 
@@ -1269,7 +1269,7 @@ __metadata:
     "@eslint/js": "npm:^10.0.1"
     "@stryker-mutator/core": "npm:^10.1.1"
     "@stryker-mutator/vitest-runner": "npm:^10.1.1"
-    "@thedoctorweb_agency/qpanel-common": "npm:^0.9.0"
+    "@thedoctorweb_agency/qpanel-common": "npm:^0.10.0"
     "@types/node": "npm:^26.6.11"
     "@types/pg": "npm:^8.23.1"
     "@vitest/coverage-v8": "npm:^5.1.2"
