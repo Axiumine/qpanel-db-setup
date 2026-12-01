@@ -6,7 +6,7 @@ import type { InfisicalFetch } from '@thedoctorweb_agency/qpanel-common/config/i
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { main } from '../../src/cli.mts'
-import { INFISICAL_NAMES, INFISICAL_SECRET_PATHS } from '../../src/infisical.mts'
+import { INFISICAL_NAMES, INFISICAL_SECRET_PATHS, INFISICAL_TEST_SECRET_PATHS } from '../../src/infisical.mts'
 
 // Every value below is made up, and no test reaches an Infisical, a database or Redis.
 
@@ -82,6 +82,7 @@ describe('what the commands take from Infisical', () => {
       'REDIS_KEY'
     ])
     expect(INFISICAL_SECRET_PATHS).toEqual(['/shared'])
+    expect(INFISICAL_TEST_SECRET_PATHS).toEqual(['/shared', '/qpanel-db-setup'])
   })
 })
 
@@ -140,16 +141,48 @@ describe('a command that reads variables', () => {
 
 describe('a command that reads no variable', () => {
   it.each([
-    ['create', () => ['create', 'a-step']],
-    ['master-key mint', () => ['master-key', 'mint', '--path', join(folder, 'ring.json')]],
-    ['master-key add-version', () => ['master-key', 'add-version', '--path', join(folder, 'absent.json')]],
-    ['migrate up --test', () => ['migrate', 'up', '--test']],
-    ['master-key rewrap --test', () => ['master-key', 'rewrap', '--test', '--path', join(folder, 'absent.json')]],
-    ['master-key retire --test', () => ['master-key', 'retire', '1', '--test', '--path', join(folder, 'absent.json')]]
-  ])('never asks Infisical: %s', async (_label, argv) => {
+    ['create', () => ['create', 'a-step'], 0],
+    ['master-key mint', () => ['master-key', 'mint', '--path', join(folder, 'ring.json')], 0],
+    // It fails on the key file it is given, which is the command's own business.
+    ['master-key add-version', () => ['master-key', 'add-version', '--path', join(folder, 'absent.json')], 1]
+  ])('never asks Infisical: %s', async (_label, argv, expected) => {
+    const vault = instance({})
+    const { code } = await run(argv(), { ...SETTINGS }, vault.fetch, folder)
+
+    expect(code).toBe(expected)
+    expect(vault.fetch).not.toHaveBeenCalled()
+  })
+})
+
+describe('a run against the test database', () => {
+  const absent = () => ['--path', join(folder, 'absent.json')]
+
+  it.each([
+    ['migrate up', () => ['migrate', 'up'], 'DATABASE_MIGRATOR_URL_TEST'],
+    ['migrate status', () => ['migrate', 'status'], 'DATABASE_MIGRATOR_URL_TEST'],
+    ['master-key rewrap', () => ['master-key', 'rewrap', ...absent()], 'DATABASE_URL_TEST'],
+    ['master-key retire', () => ['master-key', 'retire', '1', ...absent()], 'DATABASE_URL_TEST']
+  ])('asks Infisical for its URL alone when that has no value: %s', async (_label, argv, name) => {
+    const env: NodeJS.ProcessEnv = { ...SETTINGS }
+    // A URL no driver can read: the command ends before it connects to anything.
+    const held = { DATABASE_MIGRATOR_URL_TEST: 'postgresql://[', DATABASE_URL_TEST: 'postgresql://[' }
+    const vault = instance({ ...held, DATABASE_URL: 'never taken', REDIS_KEY: 'never taken' })
+    const { code, out } = await run([...argv(), '--test'], env, vault.fetch, folder)
+
+    expect(code).toBe(1)
+    expect(vault.folders).toEqual(['/shared', '/qpanel-db-setup'])
+    expect(env).toEqual({ ...SETTINGS, [name]: 'postgresql://[' })
+    expect(out[0]).toBe(`Infisical: loaded ${name}; already set, left as they are: none`)
+  })
+
+  it.each([
+    ['migrate up', () => ['migrate', 'up'], 'DATABASE_MIGRATOR_URL_TEST'],
+    ['master-key rewrap', () => ['master-key', 'rewrap', ...absent()], 'DATABASE_URL_TEST'],
+    ['master-key retire', () => ['master-key', 'retire', '1', ...absent()], 'DATABASE_URL_TEST']
+  ])('never asks Infisical when its URL has a value: %s', async (_label, argv, name) => {
     const vault = instance({})
 
-    await run(argv(), { ...SETTINGS }, vault.fetch, folder)
+    await run([...argv(), '--test'], { ...SETTINGS, [name]: 'postgresql://[' }, vault.fetch, folder)
 
     expect(vault.fetch).not.toHaveBeenCalled()
   })

@@ -1,3 +1,5 @@
+import './test/support/gateEnv.mts'
+
 import { defineConfig } from 'vitest/config'
 
 // The config Stryker runs the suite under: the normal one minus the coverage block. Stryker drives its own

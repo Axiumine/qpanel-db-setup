@@ -1,3 +1,5 @@
+import './test/support/gateEnv.mts'
+
 /** @type {import('@stryker-mutator/api/core').PartialStrykerOptions} */
 export default {
   testRunner: 'vitest',

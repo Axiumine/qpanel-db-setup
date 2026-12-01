@@ -1,3 +1,5 @@
+import './test/support/gateEnv.mts'
+
 import { defineConfig } from 'vitest/config'
 
 // Two folders of tests, and the integration one is the main event:

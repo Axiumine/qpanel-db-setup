@@ -6,8 +6,8 @@ import {
 } from '@thedoctorweb_agency/qpanel-common/config/infisical'
 
 /**
- * What the commands read, and so what Infisical may give them. The `*_TEST` URLs are not here: the tests never reach an
- * Infisical, so the test database stays in the env files.
+ * What the commands read, and so what Infisical may give them. The `*_TEST` URLs are not here: a run against the test
+ * database asks for the one it reads, and for nothing else.
  */
 export const INFISICAL_NAMES: readonly string[] = [
   'DATABASE_MIGRATOR_URL',
@@ -31,6 +31,15 @@ export const INFISICAL_NAMES: readonly string[] = [
  */
 export const INFISICAL_SECRET_PATHS: readonly string[] = ['/shared']
 
+/** The folders of a run against the test database: the ones this repository's gates read (parent ADR-041). */
+export const INFISICAL_TEST_SECRET_PATHS: readonly string[] = ['/shared', '/qpanel-db-setup']
+
+/** What one load asks for: the variables, and the folders read unless `INFISICAL_SECRET_PATHS` names others. */
+export interface Wanted {
+  readonly names: readonly string[]
+  readonly secretPaths: readonly string[]
+}
+
 /**
  * Fills `env` from Infisical when the `INFISICAL_*` settings are there, and prints which names it set; without them it does
  * nothing. Rejects with qpanel-common's `InfisicalError`, whose message quotes no value.
@@ -38,9 +47,10 @@ export const INFISICAL_SECRET_PATHS: readonly string[] = ['/shared']
 export async function loadFromInfisical(
   env: NodeJS.ProcessEnv,
   fetch: InfisicalFetch,
-  print: (line: string) => void
+  print: (line: string) => void,
+  wanted: Wanted
 ): Promise<void> {
-  const load = await loadInfisicalSecrets(env, { names: INFISICAL_NAMES, secretPaths: INFISICAL_SECRET_PATHS, fetch })
+  const load = await loadInfisicalSecrets(env, { ...wanted, fetch })
 
   if (load !== undefined) print(describeInfisicalLoad(load))
 }

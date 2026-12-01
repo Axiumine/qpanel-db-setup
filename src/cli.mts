@@ -7,7 +7,13 @@ import type { Kysely } from 'kysely'
 import { type Invocation, type MasterKeyInvocation, parseInvocation, USAGE } from './arguments.mts'
 import { createMigration } from './create.mts'
 import { assertAppRole, assertMigratorRole, openDatabase } from './database.mts'
-import { loadFromInfisical } from './infisical.mts'
+import {
+  INFISICAL_NAMES,
+  INFISICAL_SECRET_PATHS,
+  INFISICAL_TEST_SECRET_PATHS,
+  loadFromInfisical,
+  type Wanted
+} from './infisical.mts'
 import { runKeygrip } from './keygrip.mts'
 import { addVersion, mint, retire, rewrap } from './masterKey.mts'
 import { createMigrator, MIGRATIONS_DIR, type Output, runCommand } from './migrator.mts'
@@ -113,18 +119,22 @@ async function runMigration(
 }
 
 /**
- * Whether a command reads a variable Infisical may hold. The others (a new migration file, a key file made or extended, a
- * run against the test database, whose `*_TEST` URL never comes from there) run with Infisical unreachable.
+ * What a command asks of Infisical, `undefined` for nothing. A new migration file and a key file made or extended read no
+ * variable it may hold. A run against the test database asks only when its `*_TEST` URL has no value, and for that URL
+ * alone (parent ADR-041). The others run with Infisical unreachable.
  */
-function readsVariables(invocation: Invocation): boolean {
-  if ('test' in invocation && invocation.test) return false
-  if (invocation.command === 'create') return false
-  return invocation.command !== 'master-key' || invocation.action === 'rewrap' || invocation.action === 'retire'
+function wantedFrom(invocation: Invocation, env: NodeJS.ProcessEnv): Wanted | undefined {
+  if (invocation.command === 'create') return undefined
+  if (invocation.command === 'master-key' && invocation.action !== 'rewrap' && invocation.action !== 'retire') return undefined
+  if (!('test' in invocation && invocation.test)) return { names: INFISICAL_NAMES, secretPaths: INFISICAL_SECRET_PATHS }
+  const name = invocation.command === 'master-key' ? 'DATABASE_URL_TEST' : 'DATABASE_MIGRATOR_URL_TEST'
+  return env[name] ? undefined : { names: [name], secretPaths: INFISICAL_TEST_SECRET_PATHS }
 }
 
 async function execute(invocation: Invocation, context: CliContext, secrets: string[]): Promise<void> {
   const { env, out, migrationsDir = MIGRATIONS_DIR, openRedis = openRedisCluster, fetch = globalThis.fetch } = context
-  if (readsVariables(invocation)) await loadFromInfisical(env, fetch, out)
+  const wanted = wantedFrom(invocation, env)
+  if (wanted !== undefined) await loadFromInfisical(env, fetch, out, wanted)
   if (invocation.command === 'create') {
     out(`Created ${await createMigration(migrationsDir, invocation.name, new Date())}`)
   } else if (invocation.command === 'master-key') {

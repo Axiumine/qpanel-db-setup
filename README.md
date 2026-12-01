@@ -41,8 +41,13 @@ With the five `INFISICAL_*` settings of the workspace's `env.shared.example`, th
 (`migrate`, `keygrip`, `master-key rewrap` and `retire`) first fill what is still unset from the self-hosted Infisical:
 `DATABASE_MIGRATOR_URL`, `DATABASE_URL`, `KEYGRIP_KEK` and the `REDIS_*` names, from the folder `/shared`
 (`INFISICAL_SECRET_PATHS` names others). What is already set wins, the command prints the names it took, and a load that
-fails ends it before anything is touched. With `--test`, for `create`, `master-key mint` and `add-version`, Infisical is
-never asked (parent ADR-040).
+fails ends it before anything is touched. For `create`, `master-key mint` and `add-version` Infisical is never asked
+(parent ADR-040).
+
+With `--test` a command asks only when the one `*_TEST` URL it reads has no value, and for that URL alone, from the folders
+`/shared` and `/qpanel-db-setup` (parent ADR-041). The gates do the same: what the tests need, and `QODANA_TOKEN`, may live
+in those two folders instead of an env file. `.githooks/gate-env.mjs` fetches only the names that have no value, and prints
+names only. Both folders must exist. CI has no `INFISICAL_*` setting and never asks.
 
 ⚠️ The migrator's URL goes in a project of its own, never in one a service's identity can read: set that project's
 settings, and `INFISICAL_SECRET_PATHS=/`, for the migrating run only.
@@ -257,7 +262,7 @@ yarn test:cov        # 100% statements, branches, functions and lines, plus the 
 ```
 
 `test/unit` needs no database. `test/integration` runs against `qpanel_test` (`DATABASE_MIGRATOR_URL_TEST` from `.env`,
-`DATABASE_URL_TEST` from the workspace `.env.shared`): it reverts and replays every migration, then proves each constraint,
+`DATABASE_URL_TEST` from the workspace `.env.shared`, either of them from Infisical when no file holds it): it reverts and replays every migration, then proves each constraint,
 foreign-key rule, trigger and privilege with a statement that must succeed or fail, and runs `master-key rewrap` and `retire`
 over secrets that `qpanel-common` encrypted under rings of random keys made by the test. Never point those variables at another
 database. `test/integration/package.test.mts` runs `npm pack` (which builds `dist/`), installs the tarball under a `node_modules` folder and

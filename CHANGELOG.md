@@ -10,6 +10,11 @@ A new migration is a change to every service that installs the package: it reach
 
 ## [Unreleased]
 
+### Changed
+
+- A run with `--test` asks Infisical for the one `*_TEST` URL it reads when that has no value (README, "Infisical"; ADR-041).
+- The gates take a test setting or `QODANA_TOKEN` that no env file holds from Infisical. No change to the package.
+
 ## [0.6.0] - 2026-12-01
 
 Released as the tag `v0.6.0`. It carries the same migrations as 0.5.0.
