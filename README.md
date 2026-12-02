@@ -117,7 +117,7 @@ against `qpanel_test`, as a service does.
 
 The package's trusted publisher on npmjs.org names this repository and the file `release.yml` (set once by the owner). Never
 publish by hand, with `npm publish`, `npm stage publish` or the leftover `yarn upload` script, which goes at the next release.
-Registry and credentials: the parent workspace's `CLAUDE.md`, section "Package registry".
+Registry and credentials: [`../../docs/packages-and-releases.md`](../../docs/packages-and-releases.md).
 
 ## What the migrations create
 
@@ -181,7 +181,7 @@ through the same redaction as the migrator's (`src/cli.mts`). They print no secr
 - The file is read the way the services read it (`readMasterKeyRing`): a symbolic link, a file that is not a regular file, or
   any group/other permission bit is refused.
 - Keep the file out of the repo and out of backups that other people can read. **Losing it destroys every secret** (parent
-  `CLAUDE.md`, §Secrets): its backup procedure belongs to the production phase.
+  [`docs/secrets-and-auth-rules.md`](../../docs/secrets-and-auth-rules.md)): its backup procedure belongs to the production phase.
 
 ### Which database role `rewrap` and `retire` use
 
@@ -194,7 +194,7 @@ above reserves for DDL. The reasons:
 - **The audit log stays append-only.** `audit_event` is append-only only because the app role owns nothing and has `UPDATE`,
   `DELETE` and `TRUNCATE` revoked (migration `…000400`). A command running as the owner could rewrite the trail it is writing
   to; this one cannot.
-- **The migrator stays a one-purpose role** (parent `CLAUDE.md`, §PostgreSQL: used only by `qpanel-db-setup`, never by a
+- **The migrator stays a one-purpose role** ([`../../docs/environments.md`](../../docs/environments.md): used only by `qpanel-db-setup`, never by a
   service). A key ceremony has no use for its URL, which also lives only in this repo's env file.
 - The command **refuses any other role**: after connecting it reads `current_user` and stops unless the name ends in `_app`
   (`Refusing to run as "…": the master-key commands run only as a qpanel_<env>_app role.`), so a migrator or a superuser URL
