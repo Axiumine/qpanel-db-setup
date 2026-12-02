@@ -912,7 +912,7 @@ describe('SSH access to a server', () => {
     it.each([
       ['a name', 'db1'],
       ['a full name', 'db-1.example.lan'],
-      ['an IPv4 address', '192.168.100.201'],
+      ['an IPv4 address', '192.0.2.201'],
       ['an IPv6 address', '2001:db8::1'],
       ['the loopback IPv6 address', '::1'],
       ['the longest one', 'a'.repeat(253)]
