@@ -2,7 +2,7 @@
 
 qPanel runs in four environments on one PostgreSQL server, written `<postgres-host>` below (the name your `DATABASE_*` URLs use; the same for every developer). Each has its own database and its own three login
 roles, and nothing is shared between them. `sql/bootstrap.sql` creates one environment per run
-(`-v env=dev`, `test`, `staging` or `prod`). This file says how to run it, how `pg_hba` admits the roles,
+(`-v env=dev`, `test`, `staging` or `prod`). This file says how to run it, how `pg_hba` admits the roles (Patroni or plain PostgreSQL),
 how to check the result, which env lines to fill in, and how to create the tables with the migrations.
 
 **Requirements:** a superuser on the server (`postgres`), `psql` on the machine you run it from, the
@@ -76,7 +76,7 @@ looked after like the data itself.
 | Port | `5432` |
 | TLS | none, `sslmode=disable` (owner decision); SCRAM keeps passwords off the wire |
 | Password hashing | `scram-sha-256` |
-| High availability | Patroni: `<postgres-host>` follows the leader, and `pg_hba` lives in Patroni's configuration (step 3), not in a file you edit |
+| High availability | with Patroni, `<postgres-host>` follows the leader and `pg_hba` lives in Patroni's configuration, not in a file you edit; a plain server has neither, and `pg_hba.conf` is a file (step 3 covers both) |
 | Version | PostgreSQL 18 |
 
 ## 1. Generate the passwords
@@ -163,6 +163,8 @@ Next steps for dev (docs/postgres.md):
       yarn migrate:up
 ```
 
+The first hint speaks of Patroni and a LAN rule: they are the hint of the cluster the script was written for. Step 3 says what applies to yours, Patroni or plain.
+
 `has_password` must be `t` for the three roles. If the two passwords you typed for one differ, the script stops
 with `Passwords didn't match.`: run it again, and it asks only for the roles that still have no password.
 
@@ -178,27 +180,27 @@ first two is never asked for the third; without it the backup role has no passwo
 
 ## 3. Allow the roles in pg_hba
 
-**Patroni owns `pg_hba` on this cluster.** It writes `pg_hba.conf` itself from its own configuration, so
-a line added to the file by hand is erased the next time Patroni rewrites it (a restart, a switchover, a
-configuration change). Never edit the file. The rules live in the `postgresql.pg_hba` key of Patroni's
-dynamic configuration, shared by every node.
+Who owns `pg_hba` depends on how the server runs. Find out first, because the two setups are handled differently:
 
-The cluster already carries this rule:
+| Setup | Who owns `pg_hba` | To change it |
+|---|---|---|
+| **Patroni cluster** | Patroni writes `pg_hba.conf` itself from the `postgresql.pg_hba` key of its dynamic configuration, shared by every node. A line added to the file by hand is erased the next time Patroni rewrites it (a restart, a switchover, a configuration change) | `patronictl edit-config`, never the file; Patroni reloads the nodes itself |
+| **Plain PostgreSQL** (one server, no Patroni) | the file `pg_hba.conf` (its path: `SHOW hba_file;`) | edit it as `postgres`, then `SELECT pg_reload_conf();` |
+
+Either way you need one rule that admits the qPanel roles from the machines that connect. A broad rule for the LAN is
+enough for all four environments:
 
 ```
 host all all <lan-subnet> md5
 ```
 
-It admits every qPanel role from the LAN, so **the four environments need no new line**. An `md5` entry
-does not force the old hash: for a role whose password is stored as a SCRAM verifier, which is what
-`bootstrap.sql` makes (psql hashes it with SCRAM before it leaves your machine), PostgreSQL runs SCRAM
-for an `md5` line. The password still never crosses the wire in plaintext.
+If the server already carries it (the usual case on a shared cluster), **the four environments need no new line**. An
+`md5` entry does not force the old hash: for a role whose password is stored as a SCRAM verifier, which is what
+`bootstrap.sql` makes (psql hashes it with SCRAM before it leaves your machine), PostgreSQL runs SCRAM for an `md5`
+line. The password still never crosses the wire in plaintext. On a plain server that has no such rule, add it to
+`pg_hba.conf` as described under "Add a narrower rule" below, with the subnet of your machines.
 
-Check it from a node, as `postgres`. The rule must be there and the roles must hold SCRAM verifiers:
-
-```bash
-patronictl show-config | grep -A20 pg_hba
-```
+Check, on a node and as `postgres`, that a rule admits your machines and that the roles hold SCRAM verifiers:
 
 ```sql
 SELECT line_number, database, user_name, address, netmask, auth_method, error
@@ -209,19 +211,13 @@ SELECT rolname, left(rolpassword, 14) AS verifier
 FROM pg_authid WHERE rolname LIKE 'qpanel\_%' ORDER BY 1;
 ```
 
-The first query returns the LAN rule and no row with an `error`. The second returns `SCRAM-SHA-256$`
-for every role.
+The first query returns the LAN rule and no row with an `error`. The second returns `SCRAM-SHA-256$` for every role.
+On Patroni you can also read the rules from the configuration: `patronictl show-config | grep -A20 pg_hba`.
 
-**Only if** an environment runs on a machine outside `<lan-subnet>` (staging and production, if they
-live elsewhere), add a narrower rule for it through Patroni, never in the file. Edit the configuration
-(it opens an editor, and asks to confirm the diff before it applies it to every node):
+### Add a narrower rule
 
-```bash
-patronictl edit-config
-```
-
-Under `postgresql: pg_hba:` add the line, in the same list as the existing rules and **above** any
-broader rule that would match first:
+Needed **only if** an environment runs on a machine outside `<lan-subnet>` (staging and production, if they live
+elsewhere), or if a plain server has no broad rule. The lines to add, **above** any broader rule that would match first:
 
 ```
 host  qpanel_staging  qpanel_staging_migrator,qpanel_staging_app  <staging machine>/32  scram-sha-256
@@ -230,8 +226,23 @@ host  qpanel_staging  qpanel_staging_backup                       <backup machin
 
 The second line is for the machine that makes the dumps, if it is outside the range too.
 
-Patroni reloads the nodes itself; no `pg_reload_conf()` is needed. Run the two queries above on each
-node afterwards.
+**Patroni**: edit the configuration (it opens an editor, and asks to confirm the diff before it applies it to every
+node):
+
+```bash
+patronictl edit-config
+```
+
+Under `postgresql: pg_hba:` add the lines, in the same list as the existing rules. Patroni reloads the nodes itself; no
+`pg_reload_conf()` is needed.
+
+**Plain PostgreSQL**: add the lines to `pg_hba.conf` (`SHOW hba_file;`), then reload:
+
+```sql
+SELECT pg_reload_conf();
+```
+
+Run the two queries above on each node afterwards.
 
 ## 4. Verify
 
@@ -402,4 +413,5 @@ DROP ROLE IF EXISTS qpanel_dev_app, qpanel_dev_backup, qpanel_dev_migrator;
 ```
 
 `WITH (FORCE)` (PostgreSQL 13 or later) closes open connections first. If you added a rule for this
-environment to Patroni's `pg_hba` (step 3), remove it with `patronictl edit-config`.
+environment to `pg_hba` (step 3), remove it the way you added it: `patronictl edit-config` on Patroni, the file and
+`pg_reload_conf()` on a plain server.

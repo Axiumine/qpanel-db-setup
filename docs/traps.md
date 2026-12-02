@@ -38,9 +38,10 @@ from here, through its migrator and app roles. The runner refuses any role that 
 
 - **PostgreSQL 18 is required.** `uuidv7()` is built in from 18. Local PostgreSQL 16 (the guide's old test bed) cannot run the
   migrations, and CI's service container is pinned to 18.7 by digest (`.github/workflows/gates.yml`).
-- **`pg_hba` is Patroni's, not a file.** A hand edit is erased at the next rewrite. The cluster's
-  `host all all <the LAN subnet> md5` line admits every qPanel role, and for a role with a SCRAM verifier an `md5` line runs SCRAM.
-  A narrower rule goes through `patronictl edit-config`, key `postgresql.pg_hba` (docs/postgres.md, step 3).
+- **Who owns `pg_hba` depends on the setup.** On a Patroni cluster it is Patroni's, not a file: a hand edit is erased at the next rewrite,
+  and a narrower rule goes through `patronictl edit-config`, key `postgresql.pg_hba`. On plain PostgreSQL it is the file `pg_hba.conf`
+  (`SHOW hba_file;`), edited as `postgres` and reloaded with `pg_reload_conf()`. Either way a `host all all <the LAN subnet> md5` line admits
+  every qPanel role, and for a role with a SCRAM verifier an `md5` line runs SCRAM (docs/postgres.md, step 3).
 - **The app role owns nothing**, so `audit_event` is append-only only because the migration revokes `UPDATE`, `DELETE` and
   `TRUNCATE` from it. The `DO` block derives the app role from `current_user` (`…_migrator` becomes `…_app`), so the same
   migration is right in all four environments. Never write a role name into a migration.
