@@ -13,7 +13,7 @@ service's CI can build the real schema: see [Use from a service's CI](#use-from-
 
 Not a service and not a library: nothing listens on a port and no code imports this package. It is a tool, installed for its bin
 (`qpanel-db-setup`) and for the files it carries. Read the workspace [`../../CLAUDE.md`](../../CLAUDE.md) first, then
-[`CLAUDE.md`](./CLAUDE.md) here for the traps of this repo.
+[`CLAUDE.md`](./CLAUDE.md) here, and [`docs/traps.md`](./docs/traps.md) for the traps of this repo, by task.
 
 ## Run the migrations
 
