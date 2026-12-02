@@ -1,6 +1,6 @@
 # PostgreSQL: qPanel databases and roles
 
-qPanel runs in four environments on `postgres.gio.lan`. Each has its own database and its own three login
+qPanel runs in four environments on one PostgreSQL server, written `<postgres-host>` below (the name your `DATABASE_*` URLs use; the same for every developer). Each has its own database and its own three login
 roles, and nothing is shared between them. `sql/bootstrap.sql` creates one environment per run
 (`-v env=dev`, `test`, `staging` or `prod`). This file says how to run it, how `pg_hba` admits the roles,
 how to check the result, which env lines to fill in, and how to create the tables with the migrations.
@@ -19,7 +19,7 @@ not run on a server.
 
 - [Environments](#environments)
 - [Roles](#roles)
-- [The gio.lan server](#the-giolan-server)
+- [The PostgreSQL server](#the-postgresql-server)
 - [1. Generate the passwords](#1-generate-the-passwords)
 - [2. Run bootstrap.sql](#2-run-bootstrapsql)
 - [3. Allow the roles in pg_hba](#3-allow-the-roles-in-pg_hba)
@@ -34,7 +34,7 @@ not run on a server.
 | | `dev` | `test` | `staging` | `prod` |
 |---|---|---|---|---|
 | What | the app while you develop it | the integration tests | the release, checked before production | production |
-| Runs on | this PC | this PC | the staging machine | the production machine |
+| Runs on | the developer's machine | the developer's machine | the staging machine | the production machine |
 | Database | `qpanel_dev` | `qpanel_test` | `qpanel_staging` | `qpanel_prod` |
 | Migrator role | `qpanel_dev_migrator` | `qpanel_test_migrator` | `qpanel_staging_migrator` | `qpanel_prod_migrator` |
 | App role | `qpanel_dev_app` | `qpanel_test_app` | `qpanel_staging_app` | `qpanel_prod_app` |
@@ -68,17 +68,16 @@ The backup role exists so that the machine that makes the dumps holds no passwor
 It reads every row, client data in clear and the stored secrets as ciphertext, so its password is still
 looked after like the data itself.
 
-## The gio.lan server
+## The PostgreSQL server
 
 | Item | Value |
 |---|---|
-| Host | `postgres.gio.lan` = `192.168.100.202` (the same machine as Redis `db2`) |
+| Host | `<postgres-host>`, one name for the whole cluster |
 | Port | `5432` |
 | TLS | none, `sslmode=disable` (owner decision); SCRAM keeps passwords off the wire |
 | Password hashing | `scram-sha-256` |
-| High availability | Patroni: `postgres.gio.lan` follows the leader, and `pg_hba` lives in Patroni's configuration (step 3), not in a file you edit |
+| High availability | Patroni: `<postgres-host>` follows the leader, and `pg_hba` lives in Patroni's configuration (step 3), not in a file you edit |
 | Version | PostgreSQL 18 |
-| This PC | `192.168.100.10` |
 
 ## 1. Generate the passwords
 
@@ -106,14 +105,14 @@ The script must run as a superuser. Choose one of the two ways.
 **On the server** (no remote superuser login needed). From the workspace root:
 
 ```bash
-scp BEs/qpanel-db-setup/sql/bootstrap.sql root@postgres.gio.lan:/tmp/qpanel-bootstrap.sql
-ssh -t root@postgres.gio.lan "su - postgres -c 'psql -v env=$QENV -f /tmp/qpanel-bootstrap.sql' && rm /tmp/qpanel-bootstrap.sql"
+scp BEs/qpanel-db-setup/sql/bootstrap.sql root@<postgres-host>:/tmp/qpanel-bootstrap.sql
+ssh -t root@<postgres-host> "su - postgres -c 'psql -v env=$QENV -f /tmp/qpanel-bootstrap.sql' && rm /tmp/qpanel-bootstrap.sql"
 ```
 
 **From your machine**, if `postgres` may log in over the network:
 
 ```bash
-psql "host=postgres.gio.lan port=5432 dbname=postgres user=postgres sslmode=disable" \
+psql "host=<postgres-host> port=5432 dbname=postgres user=postgres sslmode=disable" \
   -v env=$QENV -f BEs/qpanel-db-setup/sql/bootstrap.sql
 ```
 
@@ -148,17 +147,17 @@ see the plaintext. The script then reports what exists, and prints what steps 3,
 Next steps for dev (docs/postgres.md):
 
 1. pg_hba is managed by Patroni, not by hand. The cluster already has
-   host all all 192.168.100.0/24 md5, which admits the three roles: nothing to add unless a machine
+   host all all <lan-subnet> md5, which admits the three roles: nothing to add unless a machine
    that connects as one of them is outside that range (docs/postgres.md, step 3).
 
 2. Put the passwords you just chose into these lines:
 
    workspace root .env.shared:
-      DATABASE_URL=postgresql://qpanel_dev_app:<password>@postgres.gio.lan:5432/qpanel_dev?sslmode=disable
+      DATABASE_URL=postgresql://qpanel_dev_app:<password>@<postgres-host>:5432/qpanel_dev?sslmode=disable
    BEs/qpanel-db-setup/.env (never in .env.shared):
-      DATABASE_MIGRATOR_URL=postgresql://qpanel_dev_migrator:<password>@postgres.gio.lan:5432/qpanel_dev?sslmode=disable
+      DATABASE_MIGRATOR_URL=postgresql://qpanel_dev_migrator:<password>@<postgres-host>:5432/qpanel_dev?sslmode=disable
    the settings file of the machine that makes the dumps (workspace ops/backup/README.md), if there is one:
-      DATABASE_BACKUP_URL=postgresql://qpanel_dev_backup:<password>@postgres.gio.lan:5432/qpanel_dev?sslmode=disable
+      DATABASE_BACKUP_URL=postgresql://qpanel_dev_backup:<password>@<postgres-host>:5432/qpanel_dev?sslmode=disable
 
 3. Create the tables, from BEs/qpanel-db-setup (docs/postgres.md, step 6):
       yarn migrate:up
@@ -187,7 +186,7 @@ dynamic configuration, shared by every node.
 The cluster already carries this rule:
 
 ```
-host all all 192.168.100.0/24 md5
+host all all <lan-subnet> md5
 ```
 
 It admits every qPanel role from the LAN, so **the four environments need no new line**. An `md5` entry
@@ -204,7 +203,7 @@ patronictl show-config | grep -A20 pg_hba
 ```sql
 SELECT line_number, database, user_name, address, netmask, auth_method, error
 FROM pg_hba_file_rules
-WHERE error IS NOT NULL OR address = '192.168.100.0';
+WHERE error IS NOT NULL OR address = '<lan-subnet-address>';
 
 SELECT rolname, left(rolpassword, 14) AS verifier
 FROM pg_authid WHERE rolname LIKE 'qpanel\_%' ORDER BY 1;
@@ -213,7 +212,7 @@ FROM pg_authid WHERE rolname LIKE 'qpanel\_%' ORDER BY 1;
 The first query returns the LAN rule and no row with an `error`. The second returns `SCRAM-SHA-256$`
 for every role.
 
-**Only if** an environment runs on a machine outside `192.168.100.0/24` (staging and production, if they
+**Only if** an environment runs on a machine outside `<lan-subnet>` (staging and production, if they
 live elsewhere), add a narrower rule for it through Patroni, never in the file. Edit the configuration
 (it opens an editor, and asks to confirm the diff before it applies it to every node):
 
@@ -236,10 +235,10 @@ node afterwards.
 
 ## 4. Verify
 
-From the machine that runs the environment (this PC for `dev` and `test`), with `QENV` set as in step 1:
+From the machine that runs the environment (your own machine for `dev` and `test`), with `QENV` set as in step 1:
 
 ```bash
-PG='host=postgres.gio.lan port=5432 sslmode=disable'
+PG='host=<postgres-host> port=5432 sslmode=disable'
 read -rsp "Password of qpanel_${QENV}_app: " APP_PW && echo
 read -rsp "Password of qpanel_${QENV}_migrator: " MIG_PW && echo
 app() { PGPASSWORD=$APP_PW psql "$PG dbname=qpanel_$QENV user=qpanel_${QENV}_app" -X -c "$1"; }
@@ -290,40 +289,40 @@ Every deployment has its own `.env.shared` (workspace root, template `env.shared
 The backup role's URL (`DATABASE_BACKUP_URL`) goes in neither: only the settings file of the machine that makes
 the dumps holds it (workspace `ops/backup/README.md`).
 
-**This PC** (`dev` and `test`):
+**A developer's machine** (`dev` and `test`):
 
 ```
 # .env.shared
-DATABASE_URL=postgresql://qpanel_dev_app:<password>@postgres.gio.lan:5432/qpanel_dev?sslmode=disable
-DATABASE_URL_TEST=postgresql://qpanel_test_app:<password>@postgres.gio.lan:5432/qpanel_test?sslmode=disable
+DATABASE_URL=postgresql://qpanel_dev_app:<password>@<postgres-host>:5432/qpanel_dev?sslmode=disable
+DATABASE_URL_TEST=postgresql://qpanel_test_app:<password>@<postgres-host>:5432/qpanel_test?sslmode=disable
 
 # BEs/qpanel-db-setup/.env
-DATABASE_MIGRATOR_URL=postgresql://qpanel_dev_migrator:<password>@postgres.gio.lan:5432/qpanel_dev?sslmode=disable
-DATABASE_MIGRATOR_URL_TEST=postgresql://qpanel_test_migrator:<password>@postgres.gio.lan:5432/qpanel_test?sslmode=disable
+DATABASE_MIGRATOR_URL=postgresql://qpanel_dev_migrator:<password>@<postgres-host>:5432/qpanel_dev?sslmode=disable
+DATABASE_MIGRATOR_URL_TEST=postgresql://qpanel_test_migrator:<password>@<postgres-host>:5432/qpanel_test?sslmode=disable
 ```
 
 **Staging**:
 
 ```
 # .env.shared
-DATABASE_URL=postgresql://qpanel_staging_app:<password>@postgres.gio.lan:5432/qpanel_staging?sslmode=disable
+DATABASE_URL=postgresql://qpanel_staging_app:<password>@<postgres-host>:5432/qpanel_staging?sslmode=disable
 
 # BEs/qpanel-db-setup/.env
-DATABASE_MIGRATOR_URL=postgresql://qpanel_staging_migrator:<password>@postgres.gio.lan:5432/qpanel_staging?sslmode=disable
+DATABASE_MIGRATOR_URL=postgresql://qpanel_staging_migrator:<password>@<postgres-host>:5432/qpanel_staging?sslmode=disable
 ```
 
 **Production**:
 
 ```
 # .env.shared
-DATABASE_URL=postgresql://qpanel_prod_app:<password>@postgres.gio.lan:5432/qpanel_prod?sslmode=disable
+DATABASE_URL=postgresql://qpanel_prod_app:<password>@<postgres-host>:5432/qpanel_prod?sslmode=disable
 
 # BEs/qpanel-db-setup/.env
-DATABASE_MIGRATOR_URL=postgresql://qpanel_prod_migrator:<password>@postgres.gio.lan:5432/qpanel_prod?sslmode=disable
+DATABASE_MIGRATOR_URL=postgresql://qpanel_prod_migrator:<password>@<postgres-host>:5432/qpanel_prod?sslmode=disable
 ```
 
 Staging and production leave `DATABASE_URL_TEST` and `DATABASE_MIGRATOR_URL_TEST` empty: the
-integration tests run only on this PC and in CI.
+integration tests run only on a developer's machine and in CI.
 
 The hex passwords from step 1 go in as they are. A password with other characters must be
 percent-encoded in the URL.
