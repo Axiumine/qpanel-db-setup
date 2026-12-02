@@ -1,13 +1,13 @@
 -- qPanel — PostgreSQL bootstrap of ONE environment: its database and its three roles. Run it once per
 -- environment, as a superuser, from any machine that reaches the server:
 --
---   psql "host=postgres.gio.lan port=5432 dbname=postgres user=postgres sslmode=disable" \
+--   psql "host=<postgres-host> port=5432 dbname=postgres user=postgres sslmode=disable" \
 --        -v env=dev -f BEs/qpanel-db-setup/sql/bootstrap.sql
 --
 -- env is one of:
 --
---   dev      this PC: the app while it is developed
---   test     this PC: the integration tests (CI creates its own throwaway one in Docker)
+--   dev      a developer's machine: the app while it is developed
+--   test     a developer's machine: the integration tests (CI creates its own throwaway one in Docker)
 --   staging  the deployment a release is checked on before production
 --   prod     production
 --
@@ -34,7 +34,7 @@
 -- throwaway databases. backup_password is optional there: a run that passes either of the other two is
 -- never asked for it, and without it a new backup role gets no password, so it cannot log in with one.
 --
--- No TLS: the connection to postgres.gio.lan is plain TCP (owner decision); SCRAM keeps passwords off
+-- No TLS: the connection to the server is plain TCP (owner decision); SCRAM keeps passwords off
 -- the wire, and stored secrets travel only as application-encrypted ciphertext.
 --
 -- It ends by printing what to check in pg_hba, this environment's env lines and the command that creates
@@ -183,11 +183,11 @@ SELECT datname, pg_get_userbyid(datdba) AS owner FROM pg_database WHERE datname 
 
 -- 5. What to do next: pg_hba and the env lines of this environment ---------------------------------
 
-SELECT format('DATABASE_URL%s=postgresql://%s:<password>@postgres.gio.lan:5432/%s?sslmode=disable',
+SELECT format('DATABASE_URL%s=postgresql://%s:<password>@<postgres-host>:5432/%s?sslmode=disable',
               CASE :'env' WHEN 'test' THEN '_TEST' ELSE '' END, :'app', :'db') AS app_url,
-       format('DATABASE_MIGRATOR_URL%s=postgresql://%s:<password>@postgres.gio.lan:5432/%s?sslmode=disable',
+       format('DATABASE_MIGRATOR_URL%s=postgresql://%s:<password>@<postgres-host>:5432/%s?sslmode=disable',
               CASE :'env' WHEN 'test' THEN '_TEST' ELSE '' END, :'migrator', :'db') AS migrator_url,
-       format('DATABASE_BACKUP_URL=postgresql://%s:<password>@postgres.gio.lan:5432/%s?sslmode=disable',
+       format('DATABASE_BACKUP_URL=postgresql://%s:<password>@<postgres-host>:5432/%s?sslmode=disable',
               :'backup', :'db') AS backup_url,
        format('yarn migrate:up%s', CASE :'env' WHEN 'test' THEN ' --test' ELSE '' END) AS migrate_command,
        NOT EXISTS (SELECT FROM pg_authid WHERE rolname = :'backup' AND rolpassword IS NOT NULL) AS backup_unset
@@ -196,9 +196,9 @@ SELECT format('DATABASE_URL%s=postgresql://%s:<password>@postgres.gio.lan:5432/%
 \echo
 \echo 'Next steps for' :env '(docs/postgres.md):'
 \echo
-\echo '1. pg_hba is managed by Patroni, not by hand. The cluster already has'
-\echo '   host all all 192.168.100.0/24 md5, which admits the three roles: nothing to add unless a machine'
-\echo '   that connects as one of them is outside that range (docs/postgres.md, step 3).'
+\echo '1. pg_hba: if the server already has a rule that admits these roles from your machines (for example'
+\echo '   host all all <lan-subnet> md5), there is nothing to add. Otherwise add one: with Patroni through'
+\echo '   patronictl edit-config, on a plain server in pg_hba.conf followed by pg_reload_conf() (docs/postgres.md, step 3).'
 \echo
 \echo '2. Put the passwords you just chose into these lines:'
 \echo

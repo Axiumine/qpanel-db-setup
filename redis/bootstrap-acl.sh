@@ -13,7 +13,7 @@
 #
 #   BEs/qpanel-db-setup/redis/bootstrap-acl.sh [--tls] <env> <admin-user> <host:port> [<host:port> ...]
 #
-# <env> is dev (this PC: the app and the integration tests, which use the prefix qpanel_dev:test:),
+# <env> is dev (a developer's machine: the app and the integration tests, which use the prefix qpanel_dev:test:),
 # staging or prod. Each has its own user and password; none can reach another's keys.
 #
 # It asks, at hidden prompts, for the admin user's password and for the new user's password (twice).

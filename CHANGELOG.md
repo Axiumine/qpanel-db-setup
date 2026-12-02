@@ -10,6 +10,12 @@ A new migration is a change to every service that installs the package: it reach
 
 ## [Unreleased]
 
+### Changed
+
+- `sql/bootstrap.sql` names no host, subnet or machine any more: its closing hint shows `<postgres-host>`, and its `pg_hba` step
+  covers a Patroni cluster and a plain server alike. `redis/bootstrap-acl.sh` and `env.example` lose their machine-specific
+  wording the same way. Nothing the script creates changes.
+
 ## [0.7.0] - 2026-12-01
 
 Released as the tag `v0.7.0`.
