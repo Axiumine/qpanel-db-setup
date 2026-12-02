@@ -1,7 +1,7 @@
 # Redis: qPanel ACL users, manual setup
 
 The same result by hand, from any machine that reaches the nodes, on any cluster. Overview and the meaning
-of each rule: [redis.md](redis.md). On the gio.lan cluster, [redis-setup-script.md](redis-setup-script.md)
+of each rule: [redis.md](redis.md). With a cluster-wide ACL helper script, [redis-setup-script.md](redis-setup-script.md)
 is quicker.
 
 **Requirements:** Redis **8.10.3 or later** on every node, in cluster mode, and `redis-cli` from the same
@@ -27,7 +27,7 @@ commands; often it is `default`.
 
 ```bash
 U=qpanel_dev                # the user to create: qpanel_dev, qpanel_staging or qpanel_prod
-SEED=192.168.100.201:6379   # any node of the cluster
+SEED=<node-1>:6379          # any node of the cluster, as host:port
 ADMIN=default               # admin user
 read -rsp "Password of $ADMIN: " REDISCLI_AUTH && echo && export REDISCLI_AUTH
 
