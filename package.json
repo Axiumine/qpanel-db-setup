@@ -69,11 +69,17 @@
     "eslint": "^10.15.0",
     "eslint-config-prettier": "^10.1.9",
     "eslint-plugin-simple-import-sort": "^14.0.0",
+    "fast-check": "^4.11.0",
     "globals": "^17.14.0",
     "prettier": "^3.10.1",
     "typescript": "^6.0.3",
     "typescript-eslint": "^8.74.0",
     "vite": "^8.4.0",
     "vitest": "^5.1.2"
+  },
+  "resolutions": {
+    "minimatch@npm:~10.2.4": "npm:^11.0.9",
+    "qs@npm:6.15.1": "npm:^6.17.1",
+    "tar@npm:^7.5.7": "npm:^8.0.5"
   }
 }

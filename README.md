@@ -1,5 +1,7 @@
 # qpanel-db-setup
 
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/Axiumine/qpanel-db-setup/badge)](https://scorecard.dev/viewer/?uri=github.com/Axiumine/qpanel-db-setup)
+
 qPanel's PostgreSQL schema and the runner that applies it, plus the commands that mint and rotate the master key and seed the
 cookie-signing key set. Published as the private npm package `@thedoctorweb_agency/qpanel-db-setup` (ADR-022), so that a
 service's CI can build the real schema: see [Use from a service's CI](#use-from-a-services-ci). Three things live here:
@@ -278,3 +280,11 @@ proves `sql/bootstrap.sql` and `redis/bootstrap-acl.sh` against PostgreSQL 18.7 
 A documentation-only change (a root `*.md` or a `docs/**/*.md`, added or edited) skips the slow gates: `pre-push` and CI run semgrep,
 trivy and lint only (workspace ADR-032, `.githooks/docs-only.sh`). Anything else runs every gate. ⚠️ Do not **add** a root `README*` or
 `LICENSE*` file as a documentation-only change: npm packs it, and the package test fails at the next code change.
+
+## Security
+
+Report a vulnerability in private: see [`SECURITY.md`](./SECURITY.md).
+
+## License
+
+AGPL-3.0-or-later (parent ADR-047): the full text is in [`LICENSE`](./LICENSE).

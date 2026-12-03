@@ -11,6 +11,7 @@ import { defineConfig } from 'vitest/config'
 // stryker.config.mjs for why the concurrency there is 1.
 export default defineConfig({
   test: {
+    // `.mts` only: the property-based tests (test/property/*.ts) stay out, so that no random input decides whether a mutant dies.
     include: ['test/**/*.test.mts'],
     fileParallelism: false,
     testTimeout: 30000,

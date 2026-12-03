@@ -19,7 +19,9 @@ import { defineConfig } from 'vitest/config'
 // needs a test instead.
 export default defineConfig({
   test: {
-    include: ['test/**/*.test.mts'],
+    // The `.ts` files are the property-based tests (fast-check). The extension is the one OpenSSF Scorecard's Fuzzing check
+    // reads.
+    include: ['test/**/*.test.mts', 'test/property/**/*.property.test.ts'],
     fileParallelism: false,
     testTimeout: 30000,
     hookTimeout: 30000,
