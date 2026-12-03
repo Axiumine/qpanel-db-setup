@@ -3,9 +3,9 @@ import { chmodSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, s
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { readMasterKeyRing, serializeMasterKeyRing } from '@thedoctorweb_agency/qpanel-common/encryption/masterKeyRing'
-import { readKeygrip } from '@thedoctorweb_agency/qpanel-common/session/keygrip'
-import { createKeyspace } from '@thedoctorweb_agency/qpanel-common/session/keyspace'
+import { readMasterKeyRing, serializeMasterKeyRing } from '@axiumine/qpanel-common/encryption/masterKeyRing'
+import { readKeygrip } from '@axiumine/qpanel-common/session/keygrip'
+import { createKeyspace } from '@axiumine/qpanel-common/session/keyspace'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { USAGE } from '../../src/arguments.mts'

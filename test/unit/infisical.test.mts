@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import type { InfisicalFetch } from '@thedoctorweb_agency/qpanel-common/config/infisical'
+import type { InfisicalFetch } from '@axiumine/qpanel-common/config/infisical'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { main } from '../../src/cli.mts'

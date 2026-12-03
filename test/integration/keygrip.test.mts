@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto'
 
-import { readKeygrip } from '@thedoctorweb_agency/qpanel-common/session/keygrip'
-import { createKeyspace } from '@thedoctorweb_agency/qpanel-common/session/keyspace'
+import { readKeygrip } from '@axiumine/qpanel-common/session/keygrip'
+import { createKeyspace } from '@axiumine/qpanel-common/session/keyspace'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { main } from '../../src/cli.mts'

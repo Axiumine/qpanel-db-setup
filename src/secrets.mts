@@ -1,6 +1,6 @@
-import type { Database } from '@thedoctorweb_agency/qpanel-common/db/schema'
-import type { MasterKeyRing } from '@thedoctorweb_agency/qpanel-common/encryption/masterKeyRing'
-import { decryptSecret, type EncryptedSecret, rewrapSecret } from '@thedoctorweb_agency/qpanel-common/encryption/secretCipher'
+import type { Database } from '@axiumine/qpanel-common/db/schema'
+import type { MasterKeyRing } from '@axiumine/qpanel-common/encryption/masterKeyRing'
+import { decryptSecret, type EncryptedSecret, rewrapSecret } from '@axiumine/qpanel-common/encryption/secretCipher'
 import { type Kysely, sql, type Transaction } from 'kysely'
 
 /** How many secrets one transaction re-wraps. A batch holds row locks, so it stays small. */

@@ -5,6 +5,17 @@ __metadata:
   version: 10
   cacheKey: 10c0
 
+"@axiumine/qpanel-common@npm:^0.11.0":
+  version: 0.11.0
+  resolution: "@axiumine/qpanel-common@npm:0.11.0"
+  dependencies:
+    "@types/pg": "npm:^8.23.1"
+    kysely: "npm:^0.29.9"
+    pg: "npm:^8.23.1"
+  checksum: 10c0/a3f6620d8eb6c9a0ab22b94e5ed222243eb1c58db99d89d02b52e203ecc51b2b05cb465013ea3173b951b203d4cdfad7ff076fad0ea66c0e98e1b3e89fc53d06
+  languageName: node
+  linkType: hard
+
 "@babel/code-frame@npm:^8.0.6":
   version: 8.0.6
   resolution: "@babel/code-frame@npm:8.0.6"
@@ -1242,25 +1253,14 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@thedoctorweb_agency/qpanel-common@npm:^0.10.0":
-  version: 0.10.0
-  resolution: "@thedoctorweb_agency/qpanel-common@npm:0.10.0"
-  dependencies:
-    "@types/pg": "npm:^8.23.1"
-    kysely: "npm:^0.29.9"
-    pg: "npm:^8.23.1"
-  checksum: 10c0/fdf5bae047c2ec9eddcb953838be8840e4cb538ed4ab536aef804c6b8eaff29f6d9aab1472e795a31b514e0effb1f0af2628afe6f06d9445247eab845665b7e5
-  languageName: node
-  linkType: hard
-
 "@thedoctorweb_agency/qpanel-db-setup@workspace:.":
   version: 0.0.0-use.local
   resolution: "@thedoctorweb_agency/qpanel-db-setup@workspace:."
   dependencies:
+    "@axiumine/qpanel-common": "npm:^0.11.0"
     "@eslint/js": "npm:^10.0.1"
     "@stryker-mutator/core": "npm:^10.1.1"
     "@stryker-mutator/vitest-runner": "npm:^10.1.1"
-    "@thedoctorweb_agency/qpanel-common": "npm:^0.10.0"
     "@types/node": "npm:^26.6.11"
     "@types/pg": "npm:^8.23.1"
     "@vitest/coverage-v8": "npm:^5.1.2"

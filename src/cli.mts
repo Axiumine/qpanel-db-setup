@@ -1,7 +1,7 @@
-import type { InfisicalFetch } from '@thedoctorweb_agency/qpanel-common/config/infisical'
-import { createDatabase } from '@thedoctorweb_agency/qpanel-common/db/createDatabase'
-import type { Database } from '@thedoctorweb_agency/qpanel-common/db/schema'
-import { readMasterKeyRing } from '@thedoctorweb_agency/qpanel-common/encryption/masterKeyRing'
+import type { InfisicalFetch } from '@axiumine/qpanel-common/config/infisical'
+import { createDatabase } from '@axiumine/qpanel-common/db/createDatabase'
+import type { Database } from '@axiumine/qpanel-common/db/schema'
+import { readMasterKeyRing } from '@axiumine/qpanel-common/encryption/masterKeyRing'
 import type { Kysely } from 'kysely'
 
 import { type Invocation, type MasterKeyInvocation, parseInvocation, USAGE } from './arguments.mts'

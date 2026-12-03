@@ -1,6 +1,6 @@
 {
   "name": "@thedoctorweb_agency/qpanel-db-setup",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "qPanel PostgreSQL migrations and the runner that applies them",
   "homepage": "https://github.com/Axiumine/qpanel-db-setup#readme",
   "repository": {
@@ -54,7 +54,7 @@
     "postinstall": "[ ! -d .githooks ] || yarn run hooks:install"
   },
   "dependencies": {
-    "@thedoctorweb_agency/qpanel-common": "^0.10.0",
+    "@axiumine/qpanel-common": "^0.11.0",
     "kysely": "^0.29.9",
     "pg": "^8.23.1",
     "redis": "^6"

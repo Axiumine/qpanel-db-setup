@@ -1,11 +1,5 @@
-import {
-  type KeygripRecord,
-  readKek,
-  retireKeygrip,
-  rotateKeygrip,
-  seedKeygrip
-} from '@thedoctorweb_agency/qpanel-common/session/keygrip'
-import { createKeyspace, type Keyspace } from '@thedoctorweb_agency/qpanel-common/session/keyspace'
+import { type KeygripRecord, readKek, retireKeygrip, rotateKeygrip, seedKeygrip } from '@axiumine/qpanel-common/session/keygrip'
+import { createKeyspace, type Keyspace } from '@axiumine/qpanel-common/session/keyspace'
 
 import type { KeygripInvocation } from './arguments.mts'
 import { requireVariable } from './env.mts'

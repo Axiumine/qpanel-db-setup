@@ -1,5 +1,5 @@
-import { createDatabase } from '@thedoctorweb_agency/qpanel-common/db/createDatabase'
-import type { Database } from '@thedoctorweb_agency/qpanel-common/db/schema'
+import { createDatabase } from '@axiumine/qpanel-common/db/createDatabase'
+import type { Database } from '@axiumine/qpanel-common/db/schema'
 import type { Kysely } from 'kysely'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -11,8 +11,8 @@ import { insertSecret, randomRing, readSecrets } from '../support/secrets.mts'
 // A re-wrap that comes out wrong must never reach the table: a data key wrapped badly is a secret lost. `rewrapSecret` is
 // replaced here by one that hands back a wrapped key that opens nothing (the library's own is right, so the check that
 // catches the wrong one cannot be reached any other way).
-vi.mock('@thedoctorweb_agency/qpanel-common/encryption/secretCipher', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('@thedoctorweb_agency/qpanel-common/encryption/secretCipher')>()
+vi.mock('@axiumine/qpanel-common/encryption/secretCipher', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@axiumine/qpanel-common/encryption/secretCipher')>()
   return {
     ...actual,
     rewrapSecret: (...args: Parameters<typeof actual.rewrapSecret>) => ({

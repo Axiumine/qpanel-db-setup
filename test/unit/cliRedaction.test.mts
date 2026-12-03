@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { addMasterKeyVersion, serializeMasterKeyRing } from '@thedoctorweb_agency/qpanel-common/encryption/masterKeyRing'
+import { addMasterKeyVersion, serializeMasterKeyRing } from '@axiumine/qpanel-common/encryption/masterKeyRing'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 
 import { main } from '../../src/cli.mts'
@@ -17,7 +17,7 @@ interface FakeDatabase {
 
 const fake = (url: string): FakeDatabase => ({ url, destroy: () => Promise.resolve() })
 
-vi.mock('@thedoctorweb_agency/qpanel-common/db/createDatabase', () => ({
+vi.mock('@axiumine/qpanel-common/db/createDatabase', () => ({
   createDatabase: ({ connectionString }: { connectionString: string }) => fake(connectionString)
 }))
 

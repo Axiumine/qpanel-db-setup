@@ -17,7 +17,7 @@ import {
   type MasterKeyRing,
   readMasterKeyRing,
   serializeMasterKeyRing
-} from '@thedoctorweb_agency/qpanel-common/encryption/masterKeyRing'
+} from '@axiumine/qpanel-common/encryption/masterKeyRing'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
 import { addVersion, mint, retire } from '../../src/masterKey.mts'

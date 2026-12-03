@@ -6,12 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 What "notable" means for a published package: an entry earns a place here if it changes what an installed copy does or holds: the `bin`, a command and its arguments, the files in the tarball, a migration, `sql/bootstrap.sql`, `redis/bootstrap-acl.sh`. Repo plumbing that never reaches the tarball (`files` is `["dist", "sql", "redis", "CHANGELOG.md"]`; npm adds `package.json`, `README.md` and `LICENSE` on its own) is recorded under the release it landed in, marked as shipping no change to the package.
 
-A new migration is a change to every service that installs the package: it reaches a service's CI only after a release and a range bump, like `@thedoctorweb_agency/qpanel-common`.
+A new migration is a change to every service that installs the package: it reaches a service's CI only after a release and a range bump, like `@axiumine/qpanel-common`.
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-04
+
+Released as the tag `v0.8.0`.
+
 ### Changed
 
+- The shared library is the public `@axiumine/qpanel-common` `^0.11.0`, no longer the private
+  `@thedoctorweb_agency/qpanel-common` (parent ADR-045). Same code; no migration.
 - `sql/bootstrap.sql` names no host, subnet or machine any more: its closing hint shows `<postgres-host>`, and its `pg_hba` step
   covers a Patroni cluster and a plain server alike. `redis/bootstrap-acl.sh` and `env.example` lose their machine-specific
   wording the same way. Nothing the script creates changes.

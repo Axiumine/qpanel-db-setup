@@ -11,7 +11,7 @@ service's CI can build the real schema: see [Use from a service's CI](#use-from-
 - **`migrations/`** and **`src/`**: the tables, and the [Kysely](https://kysely.dev) migrator that creates them, run by the
   environment's `qpanel_<env>_migrator` role.
 - **`master-key` and `keygrip` commands** (`src/masterKey*.mts`, `src/secrets.mts`, `src/keygrip.mts`): the key ceremonies of an
-  environment, built on the published `@thedoctorweb_agency/qpanel-common`. See [Master key and Keygrip](#master-key-and-keygrip).
+  environment, built on the published `@axiumine/qpanel-common`. See [Master key and Keygrip](#master-key-and-keygrip).
 
 Not a service and not a library: nothing listens on a port and no code imports this package. It is a tool, installed for its bin
 (`qpanel-db-setup`) and for the files it carries. Read the workspace [`../../CLAUDE.md`](../../CLAUDE.md) first, then
@@ -61,8 +61,8 @@ token for the `@thedoctorweb_agency` scope and no GitHub credential for another 
 instead of cloning it, and builds the same schema the repo's own CI and production build: `sql/bootstrap.sql`, then every
 migration. No hand copy of a table.
 
-1. **A dev dependency** of the service: `"@thedoctorweb_agency/qpanel-db-setup": "^0.1.0"`. It pulls in
-   `@thedoctorweb_agency/qpanel-common`, which a service has anyway. A new migration reaches a service's CI only after a release of
+1. **A dev dependency** of the service: `"@thedoctorweb_agency/qpanel-db-setup": "^0.8.0"`. It pulls in
+   `@axiumine/qpanel-common`, which a service has anyway. A new migration reaches a service's CI only after a release of
    this package and a range bump, like `qpanel-common`.
 2. **The job** has a PostgreSQL 18.7 `services:` container and throwaway passwords (the superuser's, the migrator's, the app's), then,
    after `yarn install --immutable`:
@@ -153,8 +153,8 @@ restricts.
 
 Every `secret` row is encrypted in the application (ADR-007): AES-256-GCM per value, a data key per secret, that key wrapped by
 the **master key file** (`QPANEL_MASTER_KEY_PATH`, a ring of versions) and stamped with its `key_version`. These commands create
-the file, rotate it, and seed the Keygrip key set that signs the refresh cookie. They use `@thedoctorweb_agency/qpanel-common`
-for every cryptographic step (`^0.1.0`, installed from the registry like any consumer would); nothing here implements crypto.
+the file, rotate it, and seed the Keygrip key set that signs the refresh cookie. They use `@axiumine/qpanel-common`
+for every cryptographic step (`^0.11.0`, installed from the registry like any consumer would); nothing here implements crypto.
 
 ```bash
 yarn master-key mint --path <file>                  # a new ring: version 1, current. Refuses an existing file

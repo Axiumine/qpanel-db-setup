@@ -5,12 +5,8 @@ import {
   addMasterKeyVersion,
   type MasterKeyRing,
   serializeMasterKeyRing
-} from '@thedoctorweb_agency/qpanel-common/encryption/masterKeyRing'
-import {
-  type EncryptedSecret,
-  encryptSecret,
-  type SecretPurpose
-} from '@thedoctorweb_agency/qpanel-common/encryption/secretCipher'
+} from '@axiumine/qpanel-common/encryption/masterKeyRing'
+import { type EncryptedSecret, encryptSecret, type SecretPurpose } from '@axiumine/qpanel-common/encryption/secretCipher'
 import type { Kysely } from 'kysely'
 import { sql } from 'kysely'
 

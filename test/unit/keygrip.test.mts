@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto'
 
-import { type KeygripRecord, readKeygrip } from '@thedoctorweb_agency/qpanel-common/session/keygrip'
-import { createKeyspace } from '@thedoctorweb_agency/qpanel-common/session/keyspace'
+import { type KeygripRecord, readKeygrip } from '@axiumine/qpanel-common/session/keygrip'
+import { createKeyspace } from '@axiumine/qpanel-common/session/keyspace'
 import { describe, expect, it } from 'vitest'
 
 import type { KeygripInvocation } from '../../src/arguments.mts'

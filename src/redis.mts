@@ -1,4 +1,4 @@
-import type { KeygripReadStore, KeygripWriteStore } from '@thedoctorweb_agency/qpanel-common/session/keygrip'
+import type { KeygripReadStore, KeygripWriteStore } from '@axiumine/qpanel-common/session/keygrip'
 import { createCluster } from 'redis'
 
 import { requireVariable } from './env.mts'

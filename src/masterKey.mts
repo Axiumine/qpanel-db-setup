@@ -1,12 +1,12 @@
 import { dirname } from 'node:path'
 
-import type { Database } from '@thedoctorweb_agency/qpanel-common/db/schema'
+import type { Database } from '@axiumine/qpanel-common/db/schema'
 import {
   addMasterKeyVersion,
   type MasterKeyRing,
   readMasterKeyRing,
   serializeMasterKeyRing
-} from '@thedoctorweb_agency/qpanel-common/encryption/masterKeyRing'
+} from '@axiumine/qpanel-common/encryption/masterKeyRing'
 import type { Kysely } from 'kysely'
 
 import { assertPrivateDirectory, type FileOps, replaceFile, writeNewFile } from './masterKeyFile.mts'

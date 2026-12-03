@@ -1,9 +1,5 @@
 // The secrets a command takes from the owner's Infisical (parent ADR-040). The client is qpanel-common's.
-import {
-  describeInfisicalLoad,
-  type InfisicalFetch,
-  loadInfisicalSecrets
-} from '@thedoctorweb_agency/qpanel-common/config/infisical'
+import { describeInfisicalLoad, type InfisicalFetch, loadInfisicalSecrets } from '@axiumine/qpanel-common/config/infisical'
 
 /**
  * What the commands read, and so what Infisical may give them. The `*_TEST` URLs are not here: a run against the test
