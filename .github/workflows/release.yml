@@ -127,4 +127,4 @@ jobs:
         run: echo "$SHA256  package.tgz" | sha256sum --check --strict
 
       - name: Publish
-        run: npm publish ./package.tgz --access restricted --registry=https://registry.npmjs.org/ --ignore-scripts
+        run: npm publish ./package.tgz --access public --registry=https://registry.npmjs.org/ --ignore-scripts
