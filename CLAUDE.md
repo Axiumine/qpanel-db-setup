@@ -1,7 +1,7 @@
 # qpanel-db-setup
 
 qPanel's PostgreSQL schema (Kysely migrations) and the one-time setup scripts of a database, its roles and its Redis ACL user.
-The **private** npm package `@thedoctorweb_agency/qpanel-db-setup` (ADR-022): no port, no importer; the services' CI installs it.
+The **public** npm package `@axiumine/qpanel-db-setup` (ADR-022, ADR-048): no port, no importer; the services' CI installs it.
 
 Workspace rules (git flow, secrets, gates, CI) are in `../../CLAUDE.md`; not repeated here.
 

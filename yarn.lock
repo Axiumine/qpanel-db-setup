@@ -16,6 +16,35 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@axiumine/qpanel-db-setup@workspace:.":
+  version: 0.0.0-use.local
+  resolution: "@axiumine/qpanel-db-setup@workspace:."
+  dependencies:
+    "@axiumine/qpanel-common": "npm:^0.11.0"
+    "@eslint/js": "npm:^10.0.1"
+    "@stryker-mutator/core": "npm:^10.1.1"
+    "@stryker-mutator/vitest-runner": "npm:^10.1.1"
+    "@types/node": "npm:^26.6.11"
+    "@types/pg": "npm:^8.23.1"
+    "@vitest/coverage-v8": "npm:^5.1.2"
+    eslint: "npm:^10.15.0"
+    eslint-config-prettier: "npm:^10.1.9"
+    eslint-plugin-simple-import-sort: "npm:^14.0.0"
+    fast-check: "npm:^4.11.0"
+    globals: "npm:^17.14.0"
+    kysely: "npm:^0.29.9"
+    pg: "npm:^8.23.1"
+    prettier: "npm:^3.10.1"
+    redis: "npm:^6"
+    typescript: "npm:^6.0.3"
+    typescript-eslint: "npm:^8.74.0"
+    vite: "npm:^8.4.0"
+    vitest: "npm:^5.1.2"
+  bin:
+    qpanel-db-setup: ./dist/src/bin.mjs
+  languageName: unknown
+  linkType: soft
+
 "@babel/code-frame@npm:^8.0.6":
   version: 8.0.6
   resolution: "@babel/code-frame@npm:8.0.6"
@@ -1252,35 +1281,6 @@ __metadata:
   checksum: 10c0/47d7fddb6099d8c5c7857bd2b99d42853d5a2dc0d978706b228c90d5a794064901d337c0f2c19e96abed54520249675de425bb8b21af9b644bf997658214c2a0
   languageName: node
   linkType: hard
-
-"@thedoctorweb_agency/qpanel-db-setup@workspace:.":
-  version: 0.0.0-use.local
-  resolution: "@thedoctorweb_agency/qpanel-db-setup@workspace:."
-  dependencies:
-    "@axiumine/qpanel-common": "npm:^0.11.0"
-    "@eslint/js": "npm:^10.0.1"
-    "@stryker-mutator/core": "npm:^10.1.1"
-    "@stryker-mutator/vitest-runner": "npm:^10.1.1"
-    "@types/node": "npm:^26.6.11"
-    "@types/pg": "npm:^8.23.1"
-    "@vitest/coverage-v8": "npm:^5.1.2"
-    eslint: "npm:^10.15.0"
-    eslint-config-prettier: "npm:^10.1.9"
-    eslint-plugin-simple-import-sort: "npm:^14.0.0"
-    fast-check: "npm:^4.11.0"
-    globals: "npm:^17.14.0"
-    kysely: "npm:^0.29.9"
-    pg: "npm:^8.23.1"
-    prettier: "npm:^3.10.1"
-    redis: "npm:^6"
-    typescript: "npm:^6.0.3"
-    typescript-eslint: "npm:^8.74.0"
-    vite: "npm:^8.4.0"
-    vitest: "npm:^5.1.2"
-  bin:
-    qpanel-db-setup: ./dist/src/bin.mjs
-  languageName: unknown
-  linkType: soft
 
 "@types/chai@npm:^5.2.2":
   version: 5.2.3

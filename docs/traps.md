@@ -69,8 +69,10 @@ names one.
 ⚠️ **A published release is the only way an edit here reaches a service's CI.** The package is what the services install, so a migration,
 `sql/bootstrap.sql` or a runner change reaches them by being released: bump `version`, changelog, merge, push `main`, then push the
 tag `v<version>`: `.github/workflows/release.yml` publishes it with npm trusted publishing (parent ADR-027; as qpanel-common, never
-`npm publish` or `npm stage publish` by hand, never `yarn link`, `file:` or `portal:` into a service). The package is private
-(`"access": "restricted"`). A new table is also a change to `qpanel-common`'s `db/schema.mts` and to its release, which a service
+`npm publish` by hand, never `yarn link`, `file:` or `portal:` into a service; the one exception is the staged first publish of a
+new package name, which npm needs before it takes a trusted publisher: ADR-045, ADR-048). The package is public
+(`"access": "public"`, `@axiumine`, ADR-048): no token anywhere installs it, so whatever the tarball holds is readable by anyone, for good
+(ADR-044's rule: no real host name, address or secret in `src/`, `sql/`, `redis/`, the README or the changelog). A new table is also a change to `qpanel-common`'s `db/schema.mts` and to its release, which a service
 takes in the same range bump.
 
 ⚠️ **The tarball ships compiled JavaScript, and `files` is a whitelist.** Node refuses to strip types from a file under `node_modules`

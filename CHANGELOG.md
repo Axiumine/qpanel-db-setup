@@ -10,6 +10,18 @@ A new migration is a change to every service that installs the package: it reach
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-06
+
+First release as the **public** package `@axiumine/qpanel-db-setup` (parent ADR-048). Up to 0.8.0 it was the private
+`@thedoctorweb_agency/qpanel-db-setup`; the entries below name it as it was then.
+
+### Changed
+
+- ⚠️ **The package is renamed and public.** A service replaces `@thedoctorweb_agency/qpanel-db-setup` with
+  `@axiumine/qpanel-db-setup` in its `package.json` dev dependency and in every path under `node_modules`; it needs no npm token
+  for it any more. `publishConfig.access` is `public`.
+- The `bin`, the commands, the migrations, `sql/bootstrap.sql` and the files in the tarball are those of 0.8.0.
+
 ## [0.8.0] - 2026-12-04
 
 Released as the tag `v0.8.0`.

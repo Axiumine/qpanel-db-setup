@@ -1,6 +1,6 @@
 {
-  "name": "@thedoctorweb_agency/qpanel-db-setup",
-  "version": "0.8.0",
+  "name": "@axiumine/qpanel-db-setup",
+  "version": "0.9.0",
   "description": "qPanel PostgreSQL migrations and the runner that applies them",
   "homepage": "https://github.com/Axiumine/qpanel-db-setup#readme",
   "repository": {
@@ -12,7 +12,7 @@
   },
   "license": "AGPL-3.0-or-later",
   "publishConfig": {
-    "access": "restricted",
+    "access": "public",
     "registry": "https://registry.npmjs.org/"
   },
   "type": "module",

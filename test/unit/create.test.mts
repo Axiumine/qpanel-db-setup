@@ -69,7 +69,7 @@ describe('createMigration', () => {
   })
 
   it('refuses to write into an installed copy of the package, under node_modules, and writes nothing', async () => {
-    const installed = join(dir, 'node_modules', '@thedoctorweb_agency', 'qpanel-db-setup', 'dist', 'migrations')
+    const installed = join(dir, 'node_modules', '@axiumine', 'qpanel-db-setup', 'dist', 'migrations')
     mkdirSync(installed, { recursive: true })
 
     await expect(createMigration(installed, 'nowhere', NOW)).rejects.toThrow(

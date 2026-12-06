@@ -25,7 +25,7 @@ const run = promisify(execFile)
 
 /** The repo root, which in a Stryker sandbox is the sandbox. */
 const ROOT = fileURLToPath(new URL('../..', import.meta.url))
-const PACKAGE = '@thedoctorweb_agency/qpanel-db-setup'
+const PACKAGE = '@axiumine/qpanel-db-setup'
 
 let work: string
 let installed: string
@@ -101,7 +101,7 @@ afterAll(async () => {
   rmSync(work, { recursive: true, force: true })
 })
 
-describe('the packed tarball of @thedoctorweb_agency/qpanel-db-setup', () => {
+describe('the packed tarball of @axiumine/qpanel-db-setup', () => {
   it('holds exactly the compiled sources, the compiled migrations, the SQL and Redis setup scripts, and the package files', () => {
     const files: string[] = []
     const walk = (folder: string): void => {
@@ -136,7 +136,7 @@ describe('the packed tarball of @thedoctorweb_agency/qpanel-db-setup', () => {
     }
   })
 
-  it('is the private, licensed package a service installs: its name, its bin, no private flag, restricted access', () => {
+  it('is the public, licensed package a service installs: its name, its bin, no private flag, public access', () => {
     const manifest = JSON.parse(readFileSync(join(installed, 'package.json'), 'utf8')) as {
       bin: string | Record<string, string>
     }
@@ -147,7 +147,7 @@ describe('the packed tarball of @thedoctorweb_agency/qpanel-db-setup', () => {
       name: PACKAGE,
       license: 'AGPL-3.0-or-later',
       type: 'module',
-      publishConfig: { access: 'restricted', registry: 'https://registry.npmjs.org/' },
+      publishConfig: { access: 'public', registry: 'https://registry.npmjs.org/' },
       engines: { node: '^26.13.1' }
     })
     expect(manifest).not.toHaveProperty('private')

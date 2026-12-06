@@ -3,7 +3,7 @@
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/Axiumine/qpanel-db-setup/badge)](https://scorecard.dev/viewer/?uri=github.com/Axiumine/qpanel-db-setup)
 
 qPanel's PostgreSQL schema and the runner that applies it, plus the commands that mint and rotate the master key and seed the
-cookie-signing key set. Published as the private npm package `@thedoctorweb_agency/qpanel-db-setup` (ADR-022), so that a
+cookie-signing key set. Published as the public npm package `@axiumine/qpanel-db-setup` (ADR-022, ADR-048), so that a
 service's CI can build the real schema: see [Use from a service's CI](#use-from-a-services-ci). Three things live here:
 
 - **`sql/bootstrap.sql`** and **`redis/bootstrap-acl.sh`**: the one-time setup of an environment's database, roles and Redis ACL
@@ -56,12 +56,12 @@ settings, and `INFISICAL_SECRET_PATHS=/`, for the migrating run only.
 
 ## Use from a service's CI
 
-A service's integration tests need the `qpanel` schema in a throwaway PostgreSQL 18.7 container. The runners hold a read-only npm
-token for the `@thedoctorweb_agency` scope and no GitHub credential for another repo, so the service installs this package
-instead of cloning it, and builds the same schema the repo's own CI and production build: `sql/bootstrap.sql`, then every
+A service's integration tests need the `qpanel` schema in a throwaway PostgreSQL 18.7 container. The runners hold no GitHub
+credential for another repo, and the package is public, so the service installs it without any npm token
+instead of cloning this repo, and builds the same schema the repo's own CI and production build: `sql/bootstrap.sql`, then every
 migration. No hand copy of a table.
 
-1. **A dev dependency** of the service: `"@thedoctorweb_agency/qpanel-db-setup": "^0.8.0"`. It pulls in
+1. **A dev dependency** of the service: `"@axiumine/qpanel-db-setup": "^0.9.0"`. It pulls in
    `@axiumine/qpanel-common`, which a service has anyway. A new migration reaches a service's CI only after a release of
    this package and a range bump, like `qpanel-common`.
 2. **The job** has a PostgreSQL 18.7 `services:` container and throwaway passwords (the superuser's, the migrator's, the app's), then,
@@ -73,7 +73,7 @@ migration. No hand copy of a table.
        docker exec -i ${{ job.services.postgres.id }}
        psql -U postgres -v ON_ERROR_STOP=1 -v env=test
        -v migrator_password="$CI_MIGRATOR_PASSWORD" -v app_password="$CI_APP_PASSWORD"
-       -f - < node_modules/@thedoctorweb_agency/qpanel-db-setup/sql/bootstrap.sql
+       -f - < node_modules/@axiumine/qpanel-db-setup/sql/bootstrap.sql
 
    - name: Point the service at the throwaway PostgreSQL
      env:
@@ -94,11 +94,11 @@ migration. No hand copy of a table.
 
    `bootstrap.sql` runs as the container's superuser, the one place a superuser is used, and is idempotent (a second run creates
    nothing). It goes through `docker exec` and `-f -` because the runner hosts may lack `psql`; with one, the same file is the
-   `-f node_modules/@thedoctorweb_agency/qpanel-db-setup/sql/bootstrap.sql` of a plain `psql -h 127.0.0.1 -p <port> -U postgres`.
+   `-f node_modules/@axiumine/qpanel-db-setup/sql/bootstrap.sql` of a plain `psql -h 127.0.0.1 -p <port> -U postgres`.
    The migrations run as `qpanel_test_migrator` through `DATABASE_MIGRATOR_URL_TEST`; the service and its tests use
    `DATABASE_URL_TEST`, the app role, which has no DDL. `migrate status --test` lists what is applied.
 3. **Nothing else is needed**: the compiled migrations are inside the package and the bin finds them there, not under the
-   service's working directory. `redis/bootstrap-acl.sh` is in the package too (`node_modules/@thedoctorweb_agency/qpanel-db-setup/redis/`),
+   service's working directory. `redis/bootstrap-acl.sh` is in the package too (`node_modules/@axiumine/qpanel-db-setup/redis/`),
    for a job that builds its Redis ACL user the same way.
 
 The package ships compiled JavaScript (`dist/src`, `dist/migrations`) because Node refuses to strip types from a file under
