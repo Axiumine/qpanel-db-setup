@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest'
 
 import { parseInvocation, USAGE } from '../../src/arguments.mts'
 
+const OPTION_REFUSAL = new Error('Unknown or malformed option: only --test and --path exist, and --path takes a file.')
+
 describe('parseInvocation', () => {
   it.each(['up', 'down', 'status'] as const)('reads %s, against the main database by default', (command) => {
     expect(parseInvocation([command])).toEqual({ command, test: false })
@@ -30,7 +32,9 @@ describe('parseInvocation', () => {
   })
 
   it('refuses an argument and --path after migrate <action>, naming the action', () => {
-    expect(() => parseInvocation(['migrate', 'up', 'extra', 'words'])).toThrow('"up" takes no argument, got "extra words".')
+    expect(() => parseInvocation(['migrate', 'up', 'extra', 'words'])).toThrow(
+      '"up" takes no argument, but the command line has one at word 3.'
+    )
     expect(() => parseInvocation(['migrate', 'down', '--path', 'key.json'])).toThrow('"down" does not take --path.')
   })
 
@@ -42,12 +46,17 @@ describe('parseInvocation', () => {
     expect(() => parseInvocation([])).toThrow('Missing command.')
   })
 
-  it('refuses an unknown command and quotes it', () => {
-    expect(() => parseInvocation(['drop'])).toThrow('Unknown command "drop".')
+  it('refuses an unknown command and names its position, not the word', () => {
+    expect(() => parseInvocation(['drop'])).toThrow(new Error('Unknown command at word 1.'))
   })
 
   it('refuses an argument where none is expected', () => {
-    expect(() => parseInvocation(['up', 'extra', 'words'])).toThrow('"up" takes no argument, got "extra words".')
+    expect(() => parseInvocation(['up', 'extra', 'words'])).toThrow(
+      '"up" takes no argument, but the command line has one at word 2.'
+    )
+    expect(() => parseInvocation(['--test', 'up', '--test', 'extra'])).toThrow(
+      '"up" takes no argument, but the command line has one at word 2.'
+    )
   })
 
   it('refuses create without a name, and with two', () => {
@@ -59,8 +68,15 @@ describe('parseInvocation', () => {
     expect(() => parseInvocation(['create', 'name', '--test'])).toThrow('"create" writes a file and touches no database')
   })
 
-  it('refuses an unknown option', () => {
-    expect(() => parseInvocation(['up', '--force'])).toThrow(/--force/)
+  it('refuses an unknown option, and a wrong value for a known one, without quoting them', () => {
+    for (const argv of [
+      ['up', '--force'],
+      ['up', '-p'],
+      ['up', '--test=yes'],
+      ['master-key', 'mint', '--path']
+    ]) {
+      expect(() => parseInvocation(argv)).toThrow(OPTION_REFUSAL)
+    }
   })
 
   it('refuses --path on the migration commands and on create', () => {
@@ -146,7 +162,9 @@ describe('parseInvocation, master-key', () => {
     expect(() => parseInvocation(['master-key', '--path', 'key.json'])).toThrow(
       '"master-key" needs an action: mint, add-version, rewrap or retire.'
     )
-    expect(() => parseInvocation(['master-key', 'burn', '--path', 'key.json'])).toThrow('Unknown master-key action "burn".')
+    expect(() => parseInvocation(['master-key', 'burn', '--path', 'key.json'])).toThrow(
+      new Error('Unknown master-key action at word 2: use mint, add-version, rewrap or retire.')
+    )
   })
 
   it.each(['mint', 'add-version', 'rewrap', 'retire'])(
@@ -164,12 +182,12 @@ describe('parseInvocation, master-key', () => {
   )
 
   it('refuses --path without a value', () => {
-    expect(() => parseInvocation(['master-key', 'mint', '--path'])).toThrow(/--path/)
+    expect(() => parseInvocation(['master-key', 'mint', '--path'])).toThrow(OPTION_REFUSAL)
   })
 
   it.each(['mint', 'add-version', 'rewrap'])('refuses an argument after master-key %s', (action) => {
     expect(() => parseInvocation(['master-key', action, 'extra', 'words', '--path', 'key.json'])).toThrow(
-      `"master-key ${action}" takes no argument, got "extra words".`
+      `"master-key ${action}" takes no argument, but the command line has one at word 3.`
     )
   })
 
@@ -190,14 +208,14 @@ describe('parseInvocation, master-key', () => {
 
   it.each(['0', '01', '1.5', '1e3', 'two', '', ' 1', '99999999999999999999'])('refuses %j as a key version', (version) => {
     expect(() => parseInvocation(['master-key', 'retire', version, '--path', 'key.json'])).toThrow(
-      `"${version}" is not a key version: use a positive whole number, e.g. 1.`
+      new Error('Word 3 is not a key version: use a positive whole number, e.g. 1.')
     )
   })
 })
 
 describe('parseInvocation, a negative version', () => {
   it('is read as an option, and refused as one', () => {
-    expect(() => parseInvocation(['master-key', 'retire', '-1', '--path', 'key.json'])).toThrow(/Unknown option '-1'/)
+    expect(() => parseInvocation(['master-key', 'retire', '-1', '--path', 'key.json'])).toThrow(OPTION_REFUSAL)
   })
 })
 
@@ -212,11 +230,15 @@ describe('parseInvocation, keygrip', () => {
 
   it('refuses a missing or unknown action', () => {
     expect(() => parseInvocation(['keygrip'])).toThrow('"keygrip" needs an action: seed, rotate or retire.')
-    expect(() => parseInvocation(['keygrip', 'burn'])).toThrow('Unknown keygrip action "burn".')
+    expect(() => parseInvocation(['keygrip', 'burn'])).toThrow(
+      new Error('Unknown keygrip action at word 2: use seed, rotate or retire.')
+    )
   })
 
   it.each(['seed', 'rotate'])('refuses an argument after keygrip %s', (action) => {
-    expect(() => parseInvocation(['keygrip', action, 'k1'])).toThrow(`"keygrip ${action}" takes no argument, got "k1".`)
+    expect(() => parseInvocation(['keygrip', action, 'k1'])).toThrow(
+      `"keygrip ${action}" takes no argument, but the command line has one at word 3.`
+    )
   })
 
   it('refuses keygrip retire without an id, with an empty one, and with two', () => {

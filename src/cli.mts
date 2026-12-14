@@ -38,17 +38,30 @@ export function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
-/** Every string that would give the connection away: the whole URL, and its password as written and decoded. */
+/** The user info of a URL as written: everything between `://` and the last `@` of the authority. */
+const USER_INFO = /^[a-z][a-z0-9+.-]*:\/\/([^/?#]*)@/i
+
+/**
+ * The password exactly as it was typed, which `new URL` does not give back: it escapes a space to `%20` and drops a tab,
+ * and a driver that is handed `a %41` quotes it as typed in a message.
+ */
+function writtenPassword(url: string): string {
+  const userInfo = USER_INFO.exec(url)?.[1] ?? ''
+  const colon = userInfo.indexOf(':')
+  return colon < 0 ? '' : userInfo.slice(colon + 1)
+}
+
+/** Every string that would give the connection away: the whole URL, and its password as typed, as parsed and decoded. */
 export function secretsOf(url: string): string[] {
-  const secrets = [url]
+  const secrets = [url, writtenPassword(url)]
   try {
     const { password } = new URL(url)
     secrets.push(password)
     secrets.push(decodeURIComponent(password))
   } catch {
-    // Not a URL, or a malformed escape: the whole string is all there is to hide.
+    // Not a URL, or a malformed escape: the whole string and the password as typed are all there is to hide.
   }
-  return secrets.filter((secret) => secret !== '')
+  return [...new Set(secrets)].filter((secret) => secret !== '')
 }
 
 /** The message with every secret blanked, whatever library put it there. */
@@ -148,8 +161,10 @@ async function execute(invocation: Invocation, context: CliContext, secrets: str
 
 /**
  * The command line: returns the exit code, 0 done, 1 failed, 2 not understood. Output goes through `out` and `err`
- * and never includes a connection URL, a password, a key or a token: whatever a library puts in a message, every
- * secret the command has read by then is blanked out of it.
+ * and never includes a connection URL, a password, a key or a token. Two things keep that true. A command that fails
+ * after it has read a secret has the secret blanked out of whatever a library said. A command line that is not
+ * understood fails before anything is read, so there is nothing to blank: its refusal names a word's position and
+ * never quotes a word, because a stray argument may be a connection URL typed in the wrong place.
  */
 export async function main(argv: readonly string[], context: CliContext): Promise<number> {
   let invocation: Invocation

@@ -60,6 +60,24 @@ describe('secretsOf and redact', () => {
     ])
   })
 
+  it('collects the password as typed when the URL parser rewrites it', () => {
+    const url = 'postgresql://u:a %41@host/x'
+
+    expect(secretsOf(url)).toEqual([url, 'a %41', 'a%20%41', 'a A'])
+    expect(redact('password a %41 refused', secretsOf(url))).toBe('password *** refused')
+  })
+
+  it('collects a password that holds an @ or a colon, as typed', () => {
+    const url = 'postgres://u:p@ss:w0rd@host/x'
+
+    expect(secretsOf(url)).toContain('p@ss:w0rd')
+  })
+
+  it('collects no password from a user name alone, or from an @ outside the authority', () => {
+    expect(secretsOf('postgresql://role@host/db')).toEqual(['postgresql://role@host/db'])
+    expect(secretsOf('postgresql://host/db?user=a:b@c')).toEqual(['postgresql://host/db?user=a:b@c'])
+  })
+
   it('collects only the URL when it has no password', () => {
     expect(secretsOf('postgresql://role@host/db')).toEqual(['postgresql://role@host/db'])
   })
@@ -111,6 +129,29 @@ describe('main, with no database involved', () => {
       expect(out).toEqual([])
       expect(err).toHaveLength(2)
       expect(err[1]).toBe(USAGE)
+    }
+  })
+
+  // A connection URL typed where an argument is not wanted: the refusal is printed before any secret has been read.
+  it.each([
+    ['up'],
+    ['migrate', 'status'],
+    ['master-key', 'mint', '--path', 'key.json'],
+    ['keygrip', 'seed'],
+    ['master-key', 'retire'],
+    ['create']
+  ])('prints no part of a URL typed as a stray argument to %s', async (...line) => {
+    const url = 'postgresql://qpanel_role:hunter2@db.example:5432/qpanel'
+    for (const argv of [
+      [...line, url],
+      [url, ...line],
+      [...line, `--${url}`],
+      [...line, `--=${url}`],
+      [...line, `--test=${url}`]
+    ]) {
+      const { err } = await run(argv)
+
+      expect(err.join('\n')).not.toMatch(/hunter2|qpanel_role|db\.example|postgresql/)
     }
   })
 
@@ -187,9 +228,7 @@ describe('main create', () => {
     const { code, err } = await run(['create', 'Bad_Name'], {}, dir)
 
     expect(code).toBe(1)
-    expect(err).toEqual([
-      '"Bad_Name" is not a valid migration name: use lower-case words joined by hyphens, e.g. add-client-index.'
-    ])
+    expect(err).toEqual(['The migration name is not valid: use lower-case words joined by hyphens, e.g. add-client-index.'])
   })
 })
 

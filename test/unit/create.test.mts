@@ -45,11 +45,13 @@ describe('migrationFileName', () => {
     ['a trailing newline', 'add\n'],
     ['a leading newline', '\nadd']
   ])('refuses a name with %s', (_what, name) => {
-    expect(() => migrationFileName(name, NOW)).toThrow('is not a valid migration name')
+    expect(() => migrationFileName(name, NOW)).toThrow('The migration name is not valid')
   })
 
-  it('quotes the name it refuses', () => {
-    expect(() => migrationFileName('Bad Name', NOW)).toThrow('"Bad Name" is not a valid migration name')
+  it('does not quote the name it refuses', () => {
+    expect(() => migrationFileName('Bad Name', NOW)).toThrow(
+      new Error('The migration name is not valid: use lower-case words joined by hyphens, e.g. add-client-index.')
+    )
   })
 })
 

@@ -15,6 +15,9 @@ const unescaped = fc.stringMatching(/^[abcXYZ019 !"$&'()+,.:;<=>@[\\\]^_`{|}~-]{
 
 const noise = fc.string({ maxLength: 20 })
 
+// What `new URL` rewrites: a space becomes `%20`, a tab or newline is dropped, and an escape stays an escape.
+const rewritten = fc.stringMatching(/^[abcXYZ019 !"$&'()+,.:;<=>@[\\\]^_`{|}~%-]{1,30}$/).map((text) => `p${text}w`)
+
 describe('secretsOf, for any value of the variable', () => {
   const value = fc.oneof(
     fc.string({ unit: 'binary' }),
@@ -31,6 +34,20 @@ describe('secretsOf, for any value of the variable', () => {
 
         expect(secrets).not.toContain('')
         if (url !== '') expect(secrets).toContain(url)
+      })
+    )
+  })
+})
+
+describe('redact with secretsOf, for a password the URL parser rewrites', () => {
+  it('blanks it as it was typed, escapes and spaces included', () => {
+    fc.assert(
+      fc.property(rewritten, noise, (plain, before) => {
+        const url = urlWith(plain)
+
+        const message = redact(`${before} password ${plain} refused`, secretsOf(url))
+
+        expect(message).not.toContain(plain)
       })
     )
   })

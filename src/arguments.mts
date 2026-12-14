@@ -49,8 +49,13 @@ interface Flags {
   path: string | undefined
 }
 
-function refuseArguments(command: string, rest: readonly string[]): void {
-  if (rest.length > 0) throw new Error(`"${command}" takes no argument, got "${rest.join(' ')}".`)
+/**
+ * A refusal names a word's position and never quotes the word: a stray argument may be a connection URL typed in the wrong
+ * place (`up postgresql://user:password@host/db`), and the refusal is printed before any secret is known to blank out.
+ * Words are counted without the options, from 1: the command is word 1.
+ */
+function refuseArguments(command: string, rest: readonly string[], firstWord: number): void {
+  if (rest.length > 0) throw new Error(`"${command}" takes no argument, but the command line has one at word ${firstWord}.`)
 }
 
 function refusePath(command: string, { path }: Flags): void {
@@ -63,8 +68,13 @@ function isMigrationCommand(word: string | undefined): word is (typeof MIGRATION
   return MIGRATION_COMMANDS.some((command) => command === word)
 }
 
-function parseMigration(command: (typeof MIGRATION_COMMANDS)[number], rest: readonly string[], flags: Flags): Invocation {
-  refuseArguments(command, rest)
+function parseMigration(
+  command: (typeof MIGRATION_COMMANDS)[number],
+  rest: readonly string[],
+  flags: Flags,
+  firstWord: number
+): Invocation {
+  refuseArguments(command, rest, firstWord)
   refusePath(command, flags)
   return { command, test: flags.test }
 }
@@ -73,7 +83,7 @@ function parseMasterKey(rest: readonly string[], { test, path }: Flags): MasterK
   const [action, ...operands] = rest
   if (action === undefined) throw new Error('"master-key" needs an action: mint, add-version, rewrap or retire.')
   if (action !== 'mint' && action !== 'add-version' && action !== 'rewrap' && action !== 'retire') {
-    throw new Error(`Unknown master-key action "${action}".`)
+    throw new Error('Unknown master-key action at word 2: use mint, add-version, rewrap or retire.')
   }
   const name = `master-key ${action}`
   if (path === undefined || path === '') throw new Error(`"${name}" needs --path <file>, the master key file.`)
@@ -84,12 +94,12 @@ function parseMasterKey(rest: readonly string[], { test, path }: Flags): MasterK
       throw new Error(`"${name}" takes exactly one key version, e.g. retire 1.`)
     }
     if (!KEY_VERSION_PATTERN.test(version) || !Number.isSafeInteger(Number(version))) {
-      throw new Error(`"${version}" is not a key version: use a positive whole number, e.g. 1.`)
+      throw new Error('Word 3 is not a key version: use a positive whole number, e.g. 1.')
     }
     return { command: 'master-key', action, path, test, version: Number(version) }
   }
 
-  refuseArguments(name, operands)
+  refuseArguments(name, operands, 3)
   if (action === 'rewrap') return { command: 'master-key', action, path, test }
   if (test) throw new Error(`"${name}" touches no database, so --test makes no sense.`)
   return { command: 'master-key', action, path }
@@ -98,7 +108,9 @@ function parseMasterKey(rest: readonly string[], { test, path }: Flags): MasterK
 function parseKeygrip(rest: readonly string[], flags: Flags): KeygripInvocation {
   const [action, ...operands] = rest
   if (action === undefined) throw new Error('"keygrip" needs an action: seed, rotate or retire.')
-  if (action !== 'seed' && action !== 'rotate' && action !== 'retire') throw new Error(`Unknown keygrip action "${action}".`)
+  if (action !== 'seed' && action !== 'rotate' && action !== 'retire') {
+    throw new Error('Unknown keygrip action at word 2: use seed, rotate or retire.')
+  }
   const name = `keygrip ${action}`
   refusePath(name, flags)
   if (flags.test) throw new Error(`"${name}" works on the Redis namespace REDIS_KEY names, so --test makes no sense.`)
@@ -111,17 +123,24 @@ function parseKeygrip(rest: readonly string[], flags: Flags): KeygripInvocation 
     return { command: 'keygrip', action, id }
   }
 
-  refuseArguments(name, operands)
+  refuseArguments(name, operands, 3)
   return { command: 'keygrip', action }
 }
 
-/** Reads the command line. Throws a message-only Error for anything it does not understand. */
+const OPTIONS = { test: { type: 'boolean' }, path: { type: 'string' } } as const
+
+/** `parseArgs`, with its refusals replaced: its messages quote the option as typed, and `--=<value>` is an option whose name is a value. */
+function readWords(argv: readonly string[]) {
+  try {
+    return parseArgs({ args: [...argv], allowPositionals: true, options: OPTIONS })
+  } catch {
+    throw new Error('Unknown or malformed option: only --test and --path exist, and --path takes a file.')
+  }
+}
+
+/** Reads the command line. Throws a message-only Error for anything it does not understand, and never quotes a word of it. */
 export function parseInvocation(argv: readonly string[]): Invocation {
-  const { positionals, values } = parseArgs({
-    args: [...argv],
-    allowPositionals: true,
-    options: { test: { type: 'boolean' }, path: { type: 'string' } }
-  })
+  const { positionals, values } = readWords(argv)
   const [command, ...rest] = positionals
   const flags: Flags = { test: values.test === true, path: values.path }
 
@@ -129,9 +148,9 @@ export function parseInvocation(argv: readonly string[]): Invocation {
   if (command === 'migrate') {
     const [action, ...operands] = rest
     if (!isMigrationCommand(action)) throw new Error('"migrate" needs an action: up, down or status.')
-    return parseMigration(action, operands, flags)
+    return parseMigration(action, operands, flags, 3)
   }
-  if (isMigrationCommand(command)) return parseMigration(command, rest, flags)
+  if (isMigrationCommand(command)) return parseMigration(command, rest, flags, 2)
   if (command === 'create') {
     const [name, ...extra] = rest
     if (name === undefined || extra.length > 0) {
@@ -143,5 +162,5 @@ export function parseInvocation(argv: readonly string[]): Invocation {
   }
   if (command === 'master-key') return parseMasterKey(rest, flags)
   if (command === 'keygrip') return parseKeygrip(rest, flags)
-  throw new Error(command === undefined ? 'Missing command.' : `Unknown command "${command}".`)
+  throw new Error(command === undefined ? 'Missing command.' : 'Unknown command at word 1.')
 }

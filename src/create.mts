@@ -24,7 +24,7 @@ export async function down(db: Kysely<unknown>): Promise<void> {
 /** `<UTC timestamp to the second>-<name>.mts`: the timestamp keeps the folder in the order they were written. */
 export function migrationFileName(name: string, now: Date): string {
   if (!NAME_PATTERN.test(name)) {
-    throw new Error(`"${name}" is not a valid migration name: use lower-case words joined by hyphens, e.g. add-client-index.`)
+    throw new Error('The migration name is not valid: use lower-case words joined by hyphens, e.g. add-client-index.')
   }
   return `${now.toISOString().replaceAll(/\D/g, '').slice(0, 14)}-${name}.mts`
 }

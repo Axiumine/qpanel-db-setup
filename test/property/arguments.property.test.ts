@@ -111,6 +111,46 @@ describe('parseInvocation, for any command line', () => {
   })
 })
 
+// A connection URL typed where an argument is not wanted (`up postgresql://user:password@host/db`) must not come back in the
+// refusal: it is printed before any secret has been read, so nothing could blank it out.
+describe('a refused command line, with a connection URL in it', () => {
+  const password = fc.stringMatching(/^[A-Za-z0-9]{12,24}$/)
+  const spelling = fc.constantFrom(
+    (url: string) => url,
+    (url: string) => `--${url}`,
+    (url: string) => `--=${url}`,
+    (url: string) => `--test=${url}`,
+    (url: string) => `--path=${url}`,
+    (url: string) => `-${url}`
+  )
+
+  it('never quotes any part of it', () => {
+    fc.assert(
+      fc.property(
+        password,
+        spelling,
+        fc.oneof(fc.constantFrom(...VALID_LINES), commandLine),
+        fc.nat(6),
+        (secret, spell, line, at) => {
+          const url = `postgresql://role:${secret}@db.example/qpanel`
+          let message: string
+          try {
+            parseInvocation(line.toSpliced(at, 0, spell(url)))
+            return
+          } catch (error) {
+            expect(error).toBeInstanceOf(Error)
+            message = (error as Error).message
+          }
+
+          expect(message).not.toContain(secret)
+          expect(message).not.toContain('db.example')
+          expect(message).not.toContain('postgresql')
+        }
+      )
+    )
+  })
+})
+
 describe('a refused command line', () => {
   it('ends with exit code 2, one reason and the usage, before anything is reached', async () => {
     await fc.assert(
