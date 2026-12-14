@@ -299,6 +299,48 @@ describe('registrar', () => {
     await rejected(sql`INSERT INTO qpanel.registrar (website_url) VALUES ('https://x.example')`, '23502')
   })
 
+  // The web app renders the address as a link: a `javascript:` or `data:` address in a link is a script.
+  it.each(['https://registrar.example', 'http://registrar.example/path?q=1#top', 'HTTPS://REGISTRAR.EXAMPLE', 'hTtP://x'])(
+    'accepts %s as the website',
+    async (url) => {
+      await accepted(sql`INSERT INTO qpanel.registrar (name, website_url) VALUES (${url}, ${url})`)
+    }
+  )
+
+  it('accepts no website at all', async () => {
+    await accepted(sql`INSERT INTO qpanel.registrar (name, website_url) VALUES ('No site', NULL)`)
+  })
+
+  it.each([
+    'javascript:alert(1)',
+    'JAVASCRIPT:alert(1)',
+    'data:text/html,<script>alert(1)</script>',
+    'vbscript:x',
+    'ftp://registrar.example',
+    'file:///etc/passwd',
+    '//registrar.example',
+    'registrar.example',
+    'https:registrar.example',
+    'https://',
+    'http://',
+    ' https://registrar.example',
+    '\nhttps://registrar.example',
+    ''
+  ])('refuses %j as the website, on insert and on update', async (url) => {
+    await rejected(
+      sql`INSERT INTO qpanel.registrar (name, website_url) VALUES ('Site', ${url})`,
+      '23514',
+      'registrar_website_url_scheme'
+    )
+
+    const registrarId = await registrar('Updated')
+    await rejected(
+      sql`UPDATE qpanel.registrar SET website_url = ${url} WHERE id = ${registrarId}`,
+      '23514',
+      'registrar_website_url_scheme'
+    )
+  })
+
   it.each(['image/png', 'image/jpeg', 'image/webp'])('accepts a %s icon', async (mime) => {
     await accepted(
       sql`INSERT INTO qpanel.registrar (name, icon_mime, icon_bytes) VALUES (${mime}, ${mime}, ${Buffer.from([1, 2, 3])})`

@@ -141,8 +141,9 @@ describe('the packed tarball of @axiumine/qpanel-db-setup', () => {
       bin: string | Record<string, string>
     }
 
-    // npm writes a bin that has the package's own unscoped name as the bare path; either way the command is `qpanel-db-setup`.
-    expect(typeof manifest.bin === 'string' ? manifest.bin : manifest.bin['qpanel-db-setup']).toBe('./dist/src/bin.mjs')
+    // npm packs a single bin that is named like the package as the bare path; either way the command is `qpanel-db-setup`.
+    const command = typeof manifest.bin === 'string' ? manifest.bin : manifest.bin['qpanel-db-setup']
+    expect(command?.replace(/^\.\//, '')).toBe('dist/src/bin.mjs')
     expect(manifest).toMatchObject({
       name: PACKAGE,
       license: 'AGPL-3.0-or-later',
@@ -152,6 +153,24 @@ describe('the packed tarball of @axiumine/qpanel-db-setup', () => {
     })
     expect(manifest).not.toHaveProperty('private')
     expect(existsSync(join(installed, 'LICENSE'))).toBe(true)
+  })
+})
+
+describe('the repo manifest', () => {
+  const manifest = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')) as {
+    bin: unknown
+    packageManager: string
+    scripts: Record<string, string>
+  }
+
+  // The name of the command is written down, not derived by npm from the scoped package name.
+  it('names its bin, and ships no script that publishes by hand', () => {
+    expect(manifest.bin).toEqual({ 'qpanel-db-setup': 'dist/src/bin.mjs' })
+    expect(manifest.scripts).not.toHaveProperty('upload')
+  })
+
+  it('pins the package manager by hash, so corepack refuses another tarball', () => {
+    expect(manifest.packageManager).toMatch(/^yarn@\d+\.\d+\.\d+\+sha512\.[0-9a-f]{128}$/)
   })
 })
 

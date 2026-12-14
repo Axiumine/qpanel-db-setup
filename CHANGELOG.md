@@ -10,6 +10,41 @@ A new migration is a change to every service that installs the package: it reach
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-14
+
+⚠️ A new migration, and `sql/bootstrap.sql` and `redis/bootstrap-acl.sh` change what they create: rerun both per environment (each is safe to
+rerun). A service takes the release by a range bump (`^0.10.0`).
+
+### Fixed
+
+- **The command line no longer quotes a stray argument.** `up postgresql://user:password@host/db` printed the URL, password included,
+  in the refusal (`"up" takes no argument, got "…"`), before any secret was known to blank out. Every refusal of the parser now names the
+  position of the word (`at word 2`) and never the word: an unknown command, action or option, an argument where none is wanted, a key version
+  that is not a number, a migration name that is not valid. Node's own option errors are replaced by one fixed message.
+- **A password written the way the URL parser rewrites it is redacted.** `secretsOf` listed the parsed and the decoded password, not the one
+  as typed, so a driver message that quoted `postgresql://u:a %41@host/x` as `password a %41 refused` was printed in the clear. The
+  password as typed (between the first `:` of the user info and the last `@` of the authority) is blanked too.
+
+### Changed
+
+- **Redis ACL user without transactions and scripting.** `redis/bootstrap-acl.sh`, `docs/redis.md` and both setup guides no longer grant
+  `+@transaction` and `+@scripting` (nor the deny rules for `FUNCTION`, `FCALL` and `SCRIPT`, which are moot without them): qPanel sends no
+  `MULTI`, `WATCH` or `EVAL` (checked in `qpanel-common`, the four services and the `@axiumine/koa-utils` modules they import), and one endless
+  Lua script blocks a node of the shared cluster for every project. CI now proves that `EVAL`, `MULTI` and `WATCH` are refused. Rerun the
+  script per environment to take the two categories back from an existing user.
+- **The password hash no longer goes on a command line.** The script sends `ACL SETUSER` to `redis-cli` over standard input; the manual
+  setup does the same through an `all_nodes_stdin` helper, and verifies as the new user with `REDISCLI_AUTH`, not `--pass`.
+  `docs/postgres.md` sends `bootstrap.sql` into a `mktemp -d` directory only `postgres` can enter, not to a fixed path in `/tmp`.
+- **The app role no longer holds `TEMPORARY`.** `sql/bootstrap.sql` grants it `CONNECT` and revokes `TEMPORARY` (a rerun takes it back from an
+  existing database); CI checks it. `docs/postgres.md` gains "Keep the roles to their own database": one `pg_hba` rule per qPanel database and a
+  `reject` for the `qpanel_` roles anywhere else.
+- `package.json`: `bin` is an object (`qpanel-db-setup`), the `upload` script is gone, `packageManager` carries its `+sha512`.
+
+### Added
+
+- **Migration `20261214000000-registrar-website-url-scheme`**: `registrar_website_url_scheme` allows only an `http` or `https` address (any
+  case, something after `//`) or `NULL` in `registrar.website_url`, which the web app renders as a link. `down` drops it.
+
 ## [0.9.0] - 2026-12-06
 
 First release as the **public** package `@axiumine/qpanel-db-setup` (parent ADR-048). Up to 0.8.0 it was the private

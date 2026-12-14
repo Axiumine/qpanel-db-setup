@@ -265,6 +265,7 @@ constraint registrar.registrar_icon_mime_allowed: CHECK ((icon_mime = ANY (ARRAY
 constraint registrar.registrar_icon_size_limit: CHECK ((octet_length(icon_bytes) <= 131072))
 constraint registrar.registrar_name_unique: UNIQUE (name)
 constraint registrar.registrar_pkey: PRIMARY KEY (id)
+constraint registrar.registrar_website_url_scheme: CHECK ((website_url ~* '^https?://.'::text))
 constraint secret.secret_pkey: PRIMARY KEY (id)
 constraint server.id_datacenter: FOREIGN KEY (id_datacenter) REFERENCES datacenter(id) ON DELETE RESTRICT
 constraint server.server_id_datacenter_name_unique: UNIQUE (id_datacenter, name)
