@@ -41,6 +41,18 @@ all_nodes() { for n in $NODES; do printf '%-22s ' "$n"; redis-cli -h "${n%:*}" -
 
 `REDISCLI_AUTH` keeps the admin password off the command line and out of the shell history.
 
+`all_nodes_stdin` is for the one command that carries a password hash: a hash given as an argument shows in the process list of
+the machine for as long as the command runs, so this helper takes the command line on standard input and hands it to `redis-cli`
+the same way (`printf` is a shell builtin, so its arguments are not a process).
+
+```bash
+# all_nodes_stdin: read one command line on standard input and run it on every node, as the admin user
+all_nodes_stdin() {
+  local line; line=$(cat)
+  for n in $NODES; do printf '%-22s ' "$n"; printf '%s\n' "$line" | redis-cli -h "${n%:*}" -p "${n##*:}" --user "$ADMIN"; done
+}
+```
+
 `all_nodes` is a plain loop on purpose. `redis-cli --cluster call` would be shorter, but it reads every
 argument that starts with `-` as one of its own options, so it cannot send ACL rules such as `-@admin`.
 
@@ -61,28 +73,28 @@ echo "$PW"                  # copy it: it becomes REDIS_PASSWORD in step 5
 ```
 
 Only `HASH` is sent to the nodes, so the password itself never appears in an `ACL SETUSER`
-command, in `ACL LIST` / `ACL GETUSER` or in the shell history.
+command, in `ACL LIST` / `ACL GETUSER` or in the shell history. `HASH` itself is sent over standard input in the next step.
 
 ## 2. Create the user on every node
 
 ```bash
-all_nodes ACL SETUSER "$U" reset on "#$HASH" \
-  "~$U:*" resetchannels "&$U:*" \
-  +@connection +@transaction +@keyspace +@string +@hash +@list +@set +@sortedset \
-  +@stream +@bitmap +@hyperloglog +@geo +@pubsub +@scripting \
-  -@admin -@dangerous \
-  -scan -randomkey -pubsub -function -fcall -fcall_ro \
-  '-script|flush' '-script|kill' '-script|debug' \
+RULES=(
+  reset on "#$HASH" "~$U:*" resetchannels "&$U:*"
+  +@connection +@keyspace +@string +@hash +@list +@set +@sortedset
+  +@stream +@bitmap +@hyperloglog +@geo +@pubsub
+  -@admin -@dangerous -scan -randomkey -pubsub
   '+cluster|slots' '+cluster|shards' '+cluster|info'
+)
+{ printf 'ACL SETUSER "%s"' "$U"; printf ' "%s"' "${RULES[@]}"; echo; } | all_nodes_stdin
 ```
 
-Every node must answer `OK`. The command is safe to rerun: `reset` rebuilds the user from scratch.
+Transactions and scripting are left out on purpose ([the reasons](redis.md#acl-rules-reference)). Every node must answer `OK`. The command is safe to rerun: `reset` rebuilds the user from scratch.
 
 The same command as one line, for a `redis-cli` prompt on a single node (here for `qpanel_dev`; put
 the hash after `#`):
 
 ```
-ACL SETUSER qpanel_dev reset on #<hash> ~qpanel_dev:* resetchannels &qpanel_dev:* +@connection +@transaction +@keyspace +@string +@hash +@list +@set +@sortedset +@stream +@bitmap +@hyperloglog +@geo +@pubsub +@scripting -@admin -@dangerous -scan -randomkey -pubsub -function -fcall -fcall_ro -script|flush -script|kill -script|debug +cluster|slots +cluster|shards +cluster|info
+ACL SETUSER qpanel_dev reset on #<hash> ~qpanel_dev:* resetchannels &qpanel_dev:* +@connection +@keyspace +@string +@hash +@list +@set +@sortedset +@stream +@bitmap +@hyperloglog +@geo +@pubsub -@admin -@dangerous -scan -randomkey -pubsub +cluster|slots +cluster|shards +cluster|info
 ```
 
 ## 3. Persist the user
@@ -121,7 +133,7 @@ all_nodes ACL DRYRUN "$U" FLUSHALL             # User qpanel_dev has no permissi
 Then log in as the user (`-c` follows the cluster's redirects to the right node):
 
 ```bash
-q() { redis-cli -c -h "${SEED%:*}" -p "${SEED##*:}" --user "$U" --pass "$PW" --no-auth-warning "$@"; }
+q() { REDISCLI_AUTH="$PW" redis-cli -c -h "${SEED%:*}" -p "${SEED##*:}" --user "$U" --no-auth-warning "$@"; }
 q PING                      # PONG
 q SET "$U:check" ok         # OK
 q DEL "$U:check"            # (integer) 1
@@ -155,5 +167,5 @@ Print the three lines, copy them, then clear the shell:
 
 ```bash
 printf 'REDIS_USERNAME=%s\nREDIS_PASSWORD=%s\nREDIS_KEY=%s:\n' "$U" "$PW" "$U"
-unset REDISCLI_AUTH PW HASH
+unset REDISCLI_AUTH PW HASH OLD_HASH
 ```

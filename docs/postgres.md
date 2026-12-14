@@ -102,11 +102,15 @@ environment. Step 2 asks for each one, and step 5 puts them in the env files.
 
 The script must run as a superuser. Choose one of the two ways.
 
-**On the server** (no remote superuser login needed). From the workspace root:
+**On the server** (no remote superuser login needed). From the workspace root. The script goes over standard input into a
+directory that only `postgres` can enter, never to a fixed path in `/tmp`, where another user of the server could swap the file
+before `psql` reads it and so run their own SQL as a superuser. (`psql -f -` would be simpler, but psql then reads its password
+prompts from the same input.)
 
 ```bash
-scp BEs/qpanel-db-setup/sql/bootstrap.sql root@<postgres-host>:/tmp/qpanel-bootstrap.sql
-ssh -t root@<postgres-host> "su - postgres -c 'psql -v env=$QENV -f /tmp/qpanel-bootstrap.sql' && rm /tmp/qpanel-bootstrap.sql"
+DIR=$(ssh root@<postgres-host> 'd=$(mktemp -d) && chown postgres "$d" && chmod 700 "$d" && cat > "$d/bootstrap.sql" && chown postgres "$d/bootstrap.sql" && echo "$d"' \
+  < BEs/qpanel-db-setup/sql/bootstrap.sql)
+ssh -t root@<postgres-host> "su - postgres -c 'psql -v env=$QENV -f $DIR/bootstrap.sql'; rm -r $DIR"
 ```
 
 **From your machine**, if `postgres` may log in over the network:
@@ -244,6 +248,31 @@ SELECT pg_reload_conf();
 
 Run the two queries above on each node afterwards.
 
+### Keep the roles to their own database
+
+Roles belong to the whole server, and PostgreSQL lets `PUBLIC` connect to every database unless it is revoked. `bootstrap.sql` revokes
+it on `qpanel_<env>` only, so with the broad rule above a qPanel role that leaks (an env file, a backup host) can still open a session
+on every other project's database on the shared server and try whatever those databases leave to `PUBLIC`. Close that in `pg_hba`, one
+rule per qPanel database and then one that refuses these roles everywhere else, **above** the broad rule (the first line that matches wins):
+
+```
+host  qpanel_dev      qpanel_dev_migrator,qpanel_dev_app,qpanel_dev_backup           <lan-subnet>  scram-sha-256
+host  qpanel_test     qpanel_test_migrator,qpanel_test_app,qpanel_test_backup        <lan-subnet>  scram-sha-256
+host  qpanel_staging  qpanel_staging_migrator,qpanel_staging_app,qpanel_staging_backup  <lan-subnet>  scram-sha-256
+host  qpanel_prod     qpanel_prod_migrator,qpanel_prod_app,qpanel_prod_backup        <lan-subnet>  scram-sha-256
+host  all             /^qpanel_                                                      all           reject
+```
+
+Keep only the environments that exist, and the narrower addresses of the previous section where an environment is elsewhere. A role name that
+starts with `/` is a regular expression (PostgreSQL 16 or later; the servers run 18). Apply the lines as in the previous section
+(`patronictl edit-config` on Patroni, `pg_reload_conf()` on a plain server), then check that the rules have no `error` (the first query of
+the previous check) and that a role is refused outside its database:
+
+```bash
+PGPASSWORD=$APP_PW psql "host=<postgres-host> dbname=postgres user=qpanel_${QENV}_app sslmode=disable" -X -c 'SELECT 1'
+# psql: error: connection to server ... failed: FATAL:  pg_hba.conf rejects connection for host ..., user "qpanel_dev_app", database "postgres"
+```
+
 ## 4. Verify
 
 From the machine that runs the environment (your own machine for `dev` and `test`), with `QENV` set as in step 1:
@@ -377,7 +406,7 @@ The same in every environment, each on its own database only:
 |---|---|---|---|
 | Log in | yes, at most 5 connections | yes, at most 40 connections | yes, at most 3 connections |
 | Superuser, create databases or roles, replication, bypass RLS | no | no | no |
-| Connect to `qpanel_<env>` | yes, as owner | yes (`CONNECT`, `TEMPORARY`) | yes (`CONNECT` only) |
+| Connect to `qpanel_<env>` | yes, as owner | yes (`CONNECT` only) | yes (`CONNECT` only) |
 | Connect to another environment's database | no | no | no |
 | Create, alter, drop tables in `qpanel` | yes | no | no |
 | `SELECT`, `INSERT`, `UPDATE`, `DELETE` rows | yes | yes, on every table the migrator creates, except Kysely's two bookkeeping tables (revoked) and `audit_event`, where it can only `INSERT` and `SELECT` | `SELECT` only, on every table, Kysely's two included |

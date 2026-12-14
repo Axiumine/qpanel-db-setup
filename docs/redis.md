@@ -101,25 +101,26 @@ All three ways create the same users with the same rules, one environment per ru
 | `~qpanel_<env>:*` | Read and write only keys starting with `qpanel_<env>:` |
 | `resetchannels &qpanel_<env>:*` | Publish and subscribe only on channels starting with `qpanel_<env>:` |
 | `+@connection` | `AUTH`, `HELLO`, `PING`, `SELECT`, `READONLY`, `CLIENT SETNAME` / `SETINFO` |
-| `+@transaction` | `MULTI`, `EXEC`, `DISCARD`, `WATCH` |
 | `+@keyspace` | `DEL`, `UNLINK`, `EXISTS`, `EXPIRE`, `TTL`, `TYPE`, `RENAME`, … |
 | `+@string` … `+@geo` | The core data types: strings, hashes (with field expiry, `HSETEX` / `HGETEX`), lists, sets, sorted sets, streams, bitmaps, HyperLogLog, geo |
 | `+@pubsub` | `PUBLISH`, `SUBSCRIBE`, sharded Pub/Sub, limited by the channel rule |
-| `+@scripting` | `EVAL`, `EVALSHA`, `SCRIPT LOAD`; a script may touch only the keys it declares |
 | `-@admin -@dangerous` | No `ACL`, `CONFIG`, `INFO`, `FLUSHALL`, `FLUSHDB`, `KEYS`, `MONITOR`, `DEBUG`, `SHUTDOWN`, `CLIENT LIST` / `KILL`, `MIGRATE`, `RESTORE`, `SORT` |
 | `-scan -randomkey -pubsub` | These ignore the key and channel rules and would reveal other projects' key and channel names |
-| `-function -fcall -fcall_ro` | Functions are server-wide: no loading, deleting or flushing other projects' libraries |
-| `-script\|flush -script\|kill -script\|debug` | No emptying the shared script cache, no killing another project's script, no blocking the server in script debug mode |
 | `+cluster\|slots +cluster\|shards +cluster\|info` | Read-only topology commands; node-redis discovers the cluster with `CLUSTER SLOTS` |
 
-Not granted on purpose: the data types Redis 8 ships beyond the core ones (JSON, Search and Query, time
-series, vector sets, Bloom and the other probabilistic types). qPanel does not use them, and Search
-indexes are server-wide.
+Not granted on purpose:
+
+- **Transactions and scripting** (`MULTI`, `EXEC`, `WATCH`, `EVAL`, `EVALSHA`, `FCALL`, `FUNCTION`, `SCRIPT`). qPanel sends none of them,
+  and a script that never ends blocks a node for every project that shares the cluster. Checked on 2026-12-14: `qpanel-common`, the
+  four services and their tests send none, and neither does any module of `@axiumine/koa-utils` that they import (it has `multi()`
+  chains in session helpers qPanel does not use). Code that needs one needs this rule changed first, with a reason.
+- **The data types Redis 8 ships beyond the core ones** (JSON, Search and Query, time series, vector sets, Bloom and the other
+  probabilistic types). qPanel does not use them, and Search indexes are server-wide.
 
 ## Hash tags
 
-A cluster spreads keys over its nodes by hash slot, and a command, transaction or Lua script that touches
-several keys fails with `CROSSSLOT` unless all of them hash to the same slot. Keys that qPanel changes
+A cluster spreads keys over its nodes by hash slot, and a command that touches several keys fails with
+`CROSSSLOT` unless all of them hash to the same slot. Keys that qPanel changes
 together carry a hash tag, the part in braces, which alone decides the slot:
 
 ```
@@ -139,16 +140,17 @@ The commands below use `all_nodes` and `U` (the environment's user, e.g. `U=qpan
 
 A user may hold several passwords at once, so the old one keeps working until the services have moved.
 
-1. Note the current hash: `ACL GETUSER $U` lists it under `passwords`.
+1. Note the current hash in `OLD_HASH`: `ACL GETUSER $U` lists it under `passwords`.
 2. Generate a new password and hash ([manual step 1](redis-setup-manual.md#1-generate-the-password)).
-3. Add the new hash, on every node:
+3. Add the new hash, on every node, over standard input so that it is not an argument
+   ([`all_nodes_stdin`](redis-setup-manual.md#before-you-start)):
    ```bash
-   all_nodes ACL SETUSER "$U" "#$HASH"
+   printf 'ACL SETUSER "%s" "#%s"\n' "$U" "$HASH" | all_nodes_stdin
    ```
 4. Put the new password in that environment's `REDIS_PASSWORD` and restart its services.
 5. Remove the old hash, on every node, then persist ([manual step 3](redis-setup-manual.md#3-persist-the-user)):
    ```bash
-   all_nodes ACL SETUSER "$U" '!<old hash>'
+   printf 'ACL SETUSER "%s" "!%s"\n' "$U" "$OLD_HASH" | all_nodes_stdin
    ```
 
 Rerunning [manual step 2](redis-setup-manual.md#2-create-the-user-on-every-node) also changes the password, but at once: the services fail until they restart with the

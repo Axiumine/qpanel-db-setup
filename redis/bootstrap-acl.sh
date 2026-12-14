@@ -18,8 +18,13 @@
 #
 # It asks, at hidden prompts, for the admin user's password and for the new user's password (twice).
 # That password reaches Redis only as its SHA-256 hash (`#<hex>` rule), so the plaintext never
-# appears in a command line, the shell history, the Redis log or `ACL LIST`. The admin password is
-# handed to redis-cli through REDISCLI_AUTH, never on the command line.
+# appears in a command line, the shell history, the Redis log or `ACL LIST`. The hash itself goes to
+# redis-cli over its standard input, not as an argument, so it is not in a process list either (`printf`
+# is a shell builtin: its arguments are not a process). The admin password is handed to redis-cli
+# through REDISCLI_AUTH, never on the command line.
+#
+# Transactions and scripting are not granted: qPanel sends no MULTI, WATCH or EVAL, and one endless
+# script would block every node of the shared cluster for every project (docs/redis.md).
 #
 # Each node then persists its ACL: `ACL SAVE` when it runs with an aclfile, `CONFIG REWRITE` otherwise.
 # Finally ACL DRYRUN proves the user may touch `qpanel_<env>:*` and may not touch anything else.
@@ -74,13 +79,20 @@ rules=(
 	reset on "#$hash"
 	"~${user}:*"
 	resetchannels "&${user}:*"
-	+@connection +@transaction +@keyspace +@string +@hash +@list +@set +@sortedset
-	+@stream +@bitmap +@hyperloglog +@geo +@pubsub +@scripting
+	+@connection +@keyspace +@string +@hash +@list +@set +@sortedset
+	+@stream +@bitmap +@hyperloglog +@geo +@pubsub
 	-@admin -@dangerous
-	-scan -randomkey -pubsub -function -fcall -fcall_ro
-	'-script|flush' '-script|kill' '-script|debug'
+	-scan -randomkey -pubsub
 	'+cluster|slots' '+cluster|shards' '+cluster|info'
 )
+
+# `ACL SETUSER <user> <rules>` as one line for redis-cli's standard input, every word in double quotes (none holds a
+# quote or a backslash). redis-cli runs one command per line when it is not a terminal.
+set_user_line() {
+	printf 'ACL SETUSER "%s"' "$user"
+	printf ' "%s"' "${rules[@]}"
+	printf '\n'
+}
 
 failed=0
 for node in "$@"; do
@@ -90,7 +102,7 @@ for node in "$@"; do
 
 	# Every call is judged where it is made. redis-cli exits non-zero when it cannot reach the node, and under
 	# `set -e` an assignment left unjudged would end the script there, silently, with the later nodes untouched.
-	if ! out=$("${cli[@]}" ACL SETUSER "$user" "${rules[@]}" 2>&1) || [[ $out != OK ]]; then
+	if ! out=$(set_user_line | "${cli[@]}" 2>&1) || [[ $out != OK ]]; then
 		echo "$node: ACL SETUSER failed: $out" >&2
 		failed=1
 		continue

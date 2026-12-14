@@ -28,15 +28,17 @@ The same five steps create each environment's user: `qpanel_dev` now, `qpanel_st
    echo "$PW"     # copy it: this is REDIS_PASSWORD of this environment
    ```
 3. Create the user on every node and save it. Keep the quotes: unquoted, `&` would send the command
-   to the background and `|` would start a pipe.
+   to the background and `|` would start a pipe. ⚠️ A helper takes the command as arguments, so the password hash is in the
+   process list of this machine while it runs. The hash cannot log in, but it lets a local user guess a weak password:
+   qPanel's is 256 random bits, and `redis/bootstrap-acl.sh` and the [manual setup](redis-setup-manual.md#2-create-the-user-on-every-node)
+   keep the hash off the command line altogether.
    ```bash
    ./acl.sh ACL SETUSER "$U" reset on "#$HASH" \
      "~$U:*" resetchannels "&$U:*" \
-     +@connection +@transaction +@keyspace +@string +@hash +@list +@set +@sortedset \
-     +@stream +@bitmap +@hyperloglog +@geo +@pubsub +@scripting \
+     +@connection +@keyspace +@string +@hash +@list +@set +@sortedset \
+     +@stream +@bitmap +@hyperloglog +@geo +@pubsub \
      -@admin -@dangerous \
-     -scan -randomkey -pubsub -function -fcall -fcall_ro \
-     '-script|flush' '-script|kill' '-script|debug' \
+     -scan -randomkey -pubsub \
      '+cluster|slots' '+cluster|shards' '+cluster|info'
    ```
    Each node must print `OK` twice, once for `ACL SETUSER` and once for `ACL SAVE`, then the script
@@ -44,7 +46,7 @@ The same five steps create each environment's user: `qpanel_dev` now, `qpanel_st
    command fails, because `redis-cli` exits 0 when Redis replies with an error.
 4. Test as the new user:
    ```bash
-   q() { redis-cli -c -h <node-1> --user "$U" --pass "$PW" --no-auth-warning "$@"; }
+   q() { REDISCLI_AUTH="$PW" redis-cli -c -h <node-1> --user "$U" --no-auth-warning "$@"; }
    q SET "$U:check" ok     # OK
    q GET other:key         # NOPERM
    q DEL "$U:check"        # (integer) 1

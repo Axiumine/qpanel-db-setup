@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
@@ -8,17 +9,25 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
 // redis/bootstrap-acl.sh against a redis-cli that is a shell script of this file: no server is reached. It answers as a
 // healthy node does, and for the node and the command it is told to, as a redis-cli that cannot connect does: a message
-// on stderr and exit status 1. CI proves the script against a real cluster.
+// on stderr and exit status 1. CI proves the script against a real cluster. Like redis-cli, it takes the command from its
+// standard input when it is given none as arguments, and it records both: what a process list would show (ARGV) and what
+// the node would be sent (COMMANDS).
 const SCRIPT = fileURLToPath(new URL('../../redis/bootstrap-acl.sh', import.meta.url))
 const PASSWORD = 'made-up-password-for-tests-only'
 const NODES = ['node-one:6379', 'node-two:6379', 'node-three:6379']
 
 const FAKE_REDIS_CLI = `#!/usr/bin/env bash
+printf '%s\\n' "$*" >> "$ARGV"
 while [ "$1" != --no-auth-warning ]; do
 	[ "$1" = -h ] && host=$2
 	shift
 done
 shift
+if [ $# = 0 ]; then
+	IFS= read -r line
+	eval "set -- $line"
+fi
+printf '%s\\n' "$*" >> "$COMMANDS"
 printf '%s %s %s %s %s\\n' "$host" "$1" "$2" "$3" "$4" >> "$CALLS"
 if [ "$host" = "$FAIL_NODE" ]; then
 	case "$*" in
@@ -39,16 +48,20 @@ esac
 
 let dir: string
 let calls: string
+let argv: string
+let commands: string
 
 beforeAll(() => {
   dir = mkdtempSync(join(tmpdir(), 'qpanel-bootstrap-acl-'))
   writeFileSync(join(dir, 'redis-cli'), FAKE_REDIS_CLI)
   chmodSync(join(dir, 'redis-cli'), 0o700)
   calls = join(dir, 'calls')
+  argv = join(dir, 'argv')
+  commands = join(dir, 'commands')
 })
 
 beforeEach(() => {
-  writeFileSync(calls, '')
+  for (const file of [calls, argv, commands]) writeFileSync(file, '')
 })
 
 afterAll(() => {
@@ -61,14 +74,32 @@ function bootstrap(failure: { node?: string; on?: string; aclfile?: string } = {
     env: {
       PATH: `${dir}${delimiter}${process.env.PATH ?? ''}`,
       CALLS: calls,
+      ARGV: argv,
+      COMMANDS: commands,
       FAIL_NODE: failure.node ?? '',
       FAIL_ON: failure.on ?? '',
       ACLFILE: failure.aclfile ?? ''
     },
     encoding: 'utf8'
   })
-  return { status, stdout, stderr, calls: readFileSync(calls, 'utf8') }
+  return {
+    status,
+    stdout,
+    stderr,
+    calls: readFileSync(calls, 'utf8'),
+    argv: readFileSync(argv, 'utf8'),
+    commands: readFileSync(commands, 'utf8')
+  }
 }
+
+// What the rule list says after the key and channel patterns, word for word.
+const GRANTED = [
+  '+@connection +@keyspace +@string +@hash +@list +@set +@sortedset',
+  '+@stream +@bitmap +@hyperloglog +@geo +@pubsub',
+  '-@admin -@dangerous',
+  '-scan -randomkey -pubsub',
+  '+cluster|slots +cluster|shards +cluster|info'
+].join(' ')
 
 const ok = (node: string) => `${node}: ok (qpanel_dev:* allowed, other keys denied)`
 
@@ -79,6 +110,24 @@ describe('redis/bootstrap-acl.sh', () => {
     expect(run.status).toBe(0)
     for (const node of NODES) expect(run.stdout).toContain(ok(node))
     expect(run.calls.match(/CONFIG REWRITE/g)).toHaveLength(3)
+  })
+
+  it('sends the hash of the password over standard input, never as an argument', () => {
+    const run = bootstrap()
+    const hash = createHash('sha256').update(PASSWORD).digest('hex')
+
+    expect(run.argv).not.toContain(hash)
+    expect(run.argv).not.toContain('SETUSER')
+    expect(run.commands.split('\n').filter((line) => line.startsWith('ACL SETUSER qpanel_dev reset on '))).toEqual(
+      NODES.map(() => `ACL SETUSER qpanel_dev reset on #${hash} ~qpanel_dev:* resetchannels &qpanel_dev:* ${GRANTED}`)
+    )
+    expect(`${run.stdout}${run.stderr}${run.argv}${run.commands}`).not.toContain(PASSWORD)
+  })
+
+  it('grants no transaction and no scripting: qPanel sends no MULTI, WATCH or EVAL', () => {
+    const { commands: sent } = bootstrap()
+
+    expect(sent).not.toMatch(/transaction|scripting|script\||function|fcall/i)
   })
 
   it.each([

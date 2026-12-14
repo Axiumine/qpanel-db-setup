@@ -203,6 +203,11 @@ jobs:
             'true:true' \
             "$(pg -c "SELECT has_database_privilege('qpanel_test_app', 'qpanel_test', 'CONNECT') || ':' || has_database_privilege('qpanel_test_migrator', 'qpanel_test', 'CONNECT')")"
 
+          # CONNECT only: the app role makes no temporary table and creates nothing in the database.
+          expect 'the app role has no TEMPORARY and no CREATE on the database' \
+            'false:false' \
+            "$(pg -c "SELECT has_database_privilege('qpanel_test_app', 'qpanel_test', 'TEMPORARY') || ':' || has_database_privilege('qpanel_test_app', 'qpanel_test', 'CREATE')")"
+
           # The app role owns nothing and has no DDL: this is what makes `audit_event` append-only later.
           # The DO block catches the one error that proves it (insufficient_privilege, whatever language the
           # server speaks) and raises a different one if the table gets created. psql exits non-zero on any
@@ -446,6 +451,10 @@ jobs:
           check 'GET of that key, through the cluster' '^1$' GET 'qpanel_dev:{family:1}:refresh'
           # Another project's key is refused.
           check 'a key outside qpanel_dev:* is refused' 'NOPERM' GET 'other_project:key'
+          # No scripting and no transactions: one endless script would block a node for every project on the cluster.
+          check 'EVAL is refused' 'NOPERM' EVAL 'return 1' 0
+          check 'MULTI is refused' 'NOPERM' MULTI
+          check 'WATCH is refused' 'NOPERM' WATCH 'qpanel_dev:{family:1}:refresh'
           exit "$failed"
 
       # ---------------------------------------------------------------------------------------

@@ -143,7 +143,10 @@ SELECT NOT EXISTS (SELECT FROM pg_database WHERE datname = :'db') AS new_db,
 \endif
 
 REVOKE ALL ON DATABASE :"db" FROM PUBLIC;
-GRANT CONNECT, TEMPORARY ON DATABASE :"db" TO :"app";
+-- CONNECT and nothing else: no temporary tables, so the app role can only use what the migrator made. The REVOKE is for a database that
+-- an earlier version of this script granted TEMPORARY on (a rerun is safe, and is how it is taken back).
+GRANT CONNECT ON DATABASE :"db" TO :"app";
+REVOKE TEMPORARY ON DATABASE :"db" FROM :"app";
 GRANT CONNECT ON DATABASE :"db" TO :"backup";
 
 -- 3. Schema, extension and default privileges --------------------------------------------------------
