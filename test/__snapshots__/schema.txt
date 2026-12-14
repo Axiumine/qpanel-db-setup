@@ -327,6 +327,7 @@ enum db_topology: standalone, replica_set, sharded, cluster, sentinel
 enum environment: development, testing, staging, production
 enum invoice_frequency: monthly, quarterly, semiannual, annual, one_off
 enum ssh_key_kind: key, security_key, certificate
+function audit_secret_change: CREATE OR REPLACE FUNCTION qpanel.audit_secret_change() RETURNS trigger LANGUAGE plpgsql AS $function$ BEGIN IF TG_OP = 'INSERT' THEN INSERT INTO qpanel.audit_event (action, entity_type, entity_id, detail) VALUES ('secret_created', 'secret', NEW.id::text, jsonb_build_object('purpose', NEW.purpose)); RETURN NEW; END IF; IF TG_OP = 'UPDATE' THEN INSERT INTO qpanel.audit_event (action, entity_type, entity_id, detail) VALUES ('secret_replaced', 'secret', NEW.id::text, jsonb_build_object('purpose', NEW.purpose)); RETURN NEW; END IF; INSERT INTO qpanel.audit_event (action, entity_type, entity_id, detail) VALUES ('secret_removed', 'secret', OLD.id::text, jsonb_build_object('purpose', OLD.purpose)); RETURN OLD; END $function$ 
 function delete_owned_secret: CREATE OR REPLACE FUNCTION qpanel.delete_owned_secret() RETURNS trigger LANGUAGE plpgsql AS $function$ BEGIN DELETE FROM qpanel.secret WHERE id = OLD.id_secret; RETURN NULL; END $function$ 
 function delete_ssh_key_secrets: CREATE OR REPLACE FUNCTION qpanel.delete_ssh_key_secrets() RETURNS trigger LANGUAGE plpgsql AS $function$ BEGIN DELETE FROM qpanel.secret WHERE id IN (OLD.id_private_key_secret, OLD.id_passphrase_secret, OLD.id_pin_secret); RETURN NULL; END $function$ 
 function delete_ssh_login_secrets: CREATE OR REPLACE FUNCTION qpanel.delete_ssh_login_secrets() RETURNS trigger LANGUAGE plpgsql AS $function$ BEGIN DELETE FROM qpanel.secret WHERE id IN (OLD.id_password_secret, OLD.id_otp_secret); RETURN NULL; END $function$ 
@@ -398,6 +399,9 @@ trigger db_instance.db_instance_set_updated_at: CREATE TRIGGER db_instance_set_u
 trigger db_instance_node.db_instance_node_set_updated_at: CREATE TRIGGER db_instance_node_set_updated_at BEFORE UPDATE ON qpanel.db_instance_node FOR EACH ROW EXECUTE FUNCTION set_updated_at()
 trigger domain.domain_set_updated_at: CREATE TRIGGER domain_set_updated_at BEFORE UPDATE ON qpanel.domain FOR EACH ROW EXECUTE FUNCTION set_updated_at()
 trigger registrar.registrar_set_updated_at: CREATE TRIGGER registrar_set_updated_at BEFORE UPDATE ON qpanel.registrar FOR EACH ROW EXECUTE FUNCTION set_updated_at()
+trigger secret.secret_audit_created: CREATE TRIGGER secret_audit_created AFTER INSERT ON qpanel.secret FOR EACH ROW EXECUTE FUNCTION audit_secret_change()
+trigger secret.secret_audit_removed: CREATE TRIGGER secret_audit_removed AFTER DELETE ON qpanel.secret FOR EACH ROW EXECUTE FUNCTION audit_secret_change()
+trigger secret.secret_audit_replaced: CREATE TRIGGER secret_audit_replaced AFTER UPDATE ON qpanel.secret FOR EACH ROW WHEN (((old.ciphertext IS DISTINCT FROM new.ciphertext) OR (old.iv IS DISTINCT FROM new.iv) OR (old.auth_tag IS DISTINCT FROM new.auth_tag))) EXECUTE FUNCTION audit_secret_change()
 trigger secret.secret_set_updated_at: CREATE TRIGGER secret_set_updated_at BEFORE UPDATE ON qpanel.secret FOR EACH ROW EXECUTE FUNCTION set_updated_at()
 trigger server.server_set_updated_at: CREATE TRIGGER server_set_updated_at BEFORE UPDATE ON qpanel.server FOR EACH ROW EXECUTE FUNCTION set_updated_at()
 trigger service.service_set_updated_at: CREATE TRIGGER service_set_updated_at BEFORE UPDATE ON qpanel.service FOR EACH ROW EXECUTE FUNCTION set_updated_at()

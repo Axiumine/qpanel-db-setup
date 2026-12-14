@@ -98,12 +98,21 @@ interface AuditRow {
   detail: Record<string, unknown>
 }
 
+/** The rows of the re-wrap runs: the secrets of the fixtures leave `secret_created` rows of their own (the trigger of 0.10.0). */
 async function auditEvents(): Promise<AuditRow[]> {
   return (
-    await sql<AuditRow>`SELECT action, entity_type, entity_id, ip, user_agent, detail FROM qpanel.audit_event ORDER BY id`.execute(
-      app
-    )
+    await sql<AuditRow>`
+      SELECT action, entity_type, entity_id, ip, user_agent, detail FROM qpanel.audit_event
+      WHERE action = 'master_key_rewrapped' ORDER BY id
+    `.execute(app)
   ).rows
+}
+
+/** The actions of the secret audit trigger that a test has left in the table, by action. */
+async function secretAuditActions(): Promise<string[]> {
+  return (
+    await sql<{ action: string }>`SELECT action FROM qpanel.audit_event WHERE action LIKE 'secret\_%' ORDER BY id`.execute(app)
+  ).rows.map((row) => row.action)
 }
 
 /** Flips one byte of the wrapped data key of a secret, so that it no longer opens. */
@@ -227,6 +236,9 @@ describe('master-key rewrap', () => {
     expect(await readSecrets(app)).toEqual(afterFirst)
     expect(JSON.stringify(await auditEvents())).not.toMatch(new RegExp([...old, ...fresh].map((row) => row.id).join('|')))
     expect(first.code).toBe(0)
+    // A re-wrap changes the wrapped data key, the key version and the rotation date, and not the value: the audit trigger of the
+    // secrets writes nothing for it (a replaced secret is one whose ciphertext, IV or tag changed).
+    expect((await secretAuditActions()).filter((action) => action !== 'secret_created')).toEqual([])
   })
 
   it('says there are no secrets when there are none, and writes no audit event', async () => {

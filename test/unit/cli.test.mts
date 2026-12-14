@@ -73,6 +73,11 @@ describe('secretsOf and redact', () => {
     expect(secretsOf(url)).toContain('p@ss:w0rd')
   })
 
+  it('collects the password of an empty user name, and only from a text that starts with the scheme', () => {
+    expect(secretsOf('postgresql://:s3cret@host/db')).toContain('s3cret')
+    expect(secretsOf('see postgresql://u:s3cret@host/db')).toEqual(['see postgresql://u:s3cret@host/db'])
+  })
+
   it('collects no password from a user name alone, or from an @ outside the authority', () => {
     expect(secretsOf('postgresql://role@host/db')).toEqual(['postgresql://role@host/db'])
     expect(secretsOf('postgresql://host/db?user=a:b@c')).toEqual(['postgresql://host/db?user=a:b@c'])

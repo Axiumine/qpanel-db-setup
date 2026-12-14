@@ -38,10 +38,19 @@ rerun). A service takes the release by a range bump (`^0.10.0`).
 - **The app role no longer holds `TEMPORARY`.** `sql/bootstrap.sql` grants it `CONNECT` and revokes `TEMPORARY` (a rerun takes it back from an
   existing database); CI checks it. `docs/postgres.md` gains "Keep the roles to their own database": one `pg_hba` rule per qPanel database and a
   `reject` for the `qpanel_` roles anywhere else.
-- `package.json`: `bin` is an object (`qpanel-db-setup`), the `upload` script is gone, `packageManager` carries its `+sha512`.
+- `package.json`: `bin` is an object (`qpanel-db-setup`), the `upload` script is gone, `packageManager` carries its `+sha512`, and
+  there is no `postinstall`: a public package runs nothing when it is installed. The hooks are armed by the workspace's
+  `scripts/bootstrap.sh`, or by `yarn hooks:install`.
 
 ### Added
 
+- **Migration `20261214000100-audit-secret-changes`** (S-24): every secret that is created, replaced or removed leaves a row in
+  `audit_event`: `secret_created`, `secret_replaced`, `secret_removed`, the secret's id as the entity and `{ purpose }` as the detail,
+  never a value or a key. Triggers on `secret`, so the row is written wherever the change comes from: a service's create or
+  replace, a delete of an owner that takes its secret with it (an account, a key, a login, an instance that cascades), a script. A
+  value is replaced when the ciphertext, the IV or the tag changes: `master-key rewrap` changes none of them and writes no row of
+  this kind (it writes `master_key_rewrapped`). The address and the `User-Agent` stay empty: the database does not know the caller.
+  `down` drops the three triggers and the function.
 - **Migration `20261214000000-registrar-website-url-scheme`**: `registrar_website_url_scheme` allows only an `http` or `https` address (any
   case, something after `//`) or `NULL` in `registrar.website_url`, which the web app renders as a link. `down` drops it.
 

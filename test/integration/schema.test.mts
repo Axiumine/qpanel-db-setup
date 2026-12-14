@@ -1792,3 +1792,143 @@ describe('secret', () => {
     expect(await readDate()).toEqual(new Date('2025-01-15T10:00:00Z'))
   })
 })
+
+// Every secret that is created, replaced or removed leaves a row in audit_event, wherever the change comes from (S-24). The service
+// that changes a secret does not need to remember: a secret that goes with its owner is removed by a trigger, and no service call
+// sees that. The row names the secret and its purpose and never a value.
+describe('the audit of secret changes', () => {
+  const secretEvents = async (): Promise<
+    { action: string; entity_type: string | null; entity_id: string | null; detail: unknown }[]
+  > =>
+    (
+      await sql<{ action: string; entity_type: string | null; entity_id: string | null; detail: unknown }>`
+        SELECT action, entity_type, entity_id, detail FROM qpanel.audit_event WHERE action LIKE 'secret\_%' ORDER BY id
+      `.execute(db)
+    ).rows
+
+  it('writes secret_created, with the id of the secret and its purpose, when a secret is created', async () => {
+    const secretId = await secret()
+
+    expect(await secretEvents()).toEqual([
+      { action: 'secret_created', entity_type: 'secret', entity_id: secretId, detail: { purpose: 'db_account' } }
+    ])
+  })
+
+  it('writes nothing of the value, the key or the tag: the detail holds the purpose and no more', async () => {
+    await secret()
+
+    const { rows } = await sql<{ text: string }>`SELECT detail::text AS text FROM qpanel.audit_event`.execute(db)
+
+    expect(rows).toEqual([{ text: '{"purpose": "db_account"}' }])
+  })
+
+  it('writes secret_replaced when the ciphertext, the IV or the tag changes, one row for each change', async () => {
+    const secretId = await secret()
+
+    await accepted(sql`UPDATE qpanel.secret SET ciphertext = ${Buffer.from([9])} WHERE id = ${secretId}`)
+    await accepted(sql`UPDATE qpanel.secret SET iv = ${Buffer.from([9])} WHERE id = ${secretId}`)
+    await accepted(sql`UPDATE qpanel.secret SET auth_tag = ${Buffer.from([9])} WHERE id = ${secretId}`)
+
+    expect((await secretEvents()).map((event) => event.action)).toEqual([
+      'secret_created',
+      'secret_replaced',
+      'secret_replaced',
+      'secret_replaced'
+    ])
+    expect((await secretEvents()).at(-1)).toEqual({
+      action: 'secret_replaced',
+      entity_type: 'secret',
+      entity_id: secretId,
+      detail: { purpose: 'db_account' }
+    })
+  })
+
+  // `master-key rewrap` changes the wrapped data key, the key version and `rotated_at`, and not the value: it writes its own row.
+  it('writes no row for a re-wrap, or for an update that leaves the ciphertext, the IV and the tag as they were', async () => {
+    const secretId = await secret()
+
+    await accepted(
+      sql`UPDATE qpanel.secret SET wrapped_dek = ${Buffer.from([8])}, key_version = 2, rotated_at = now() WHERE id = ${secretId}`
+    )
+    await accepted(
+      sql`UPDATE qpanel.secret SET ciphertext = ${Buffer.from([1])}, iv = ${Buffer.from([2])}, auth_tag = ${Buffer.from([3])} WHERE id = ${secretId}`
+    )
+    await accepted(sql`UPDATE qpanel.secret SET purpose = purpose WHERE id = ${secretId}`)
+
+    expect((await secretEvents()).map((event) => event.action)).toEqual(['secret_created'])
+  })
+
+  it('writes secret_removed, with the purpose, when a secret is deleted', async () => {
+    const secretId = await secret()
+
+    await accepted(sql`DELETE FROM qpanel.secret WHERE id = ${secretId}`)
+
+    expect(await secretEvents()).toEqual([
+      { action: 'secret_created', entity_type: 'secret', entity_id: secretId, detail: { purpose: 'db_account' } },
+      { action: 'secret_removed', entity_type: 'secret', entity_id: secretId, detail: { purpose: 'db_account' } }
+    ])
+  })
+
+  it('writes secret_removed for a secret that goes with its owner, and for every one of an owner that cascades from its parent', async () => {
+    const instanceId = await dbInstance()
+    const first = await secret()
+    const second = await secret()
+
+    await accepted(
+      sql`INSERT INTO qpanel.db_account (id_db_instance, username, id_secret) VALUES (${instanceId}, 'a', ${first})`
+    )
+    await accepted(
+      sql`INSERT INTO qpanel.db_account (id_db_instance, username, id_secret) VALUES (${instanceId}, 'b', ${second})`
+    )
+    await accepted(sql`DELETE FROM qpanel.db_instance WHERE id = ${instanceId}`)
+
+    const removed = (await secretEvents()).filter((event) => event.action === 'secret_removed')
+
+    expect(removed.map((event) => event.entity_id).sort()).toEqual([first, second].sort())
+    expect(removed.every((event) => (event.detail as { purpose: string }).purpose === 'db_account')).toBe(true)
+  })
+
+  it('leaves no address and no user agent: the database does not know the caller', async () => {
+    await secret()
+
+    expect(
+      await one(sql<{ ip: string | null; user_agent: string | null }>`SELECT ip::text AS ip, user_agent FROM qpanel.audit_event`)
+    ).toEqual({ ip: null, user_agent: null })
+  })
+
+  it('works for the app role, which may insert into audit_event and nothing else of it', async () => {
+    const created = await one(
+      sql<{ id: string }>`
+        INSERT INTO qpanel.secret (purpose, ciphertext, iv, auth_tag, wrapped_dek, key_version)
+        VALUES ('ssh_key.pin', ${Buffer.from([1])}, ${Buffer.from([2])}, ${Buffer.from([3])}, ${Buffer.from([4])}, 1)
+        RETURNING id
+      `,
+      app
+    )
+
+    await accepted(sql`UPDATE qpanel.secret SET ciphertext = ${Buffer.from([7])} WHERE id = ${created.id}`, app)
+    await accepted(sql`DELETE FROM qpanel.secret WHERE id = ${created.id}`, app)
+
+    expect((await secretEvents()).map((event) => [event.action, event.entity_id, event.detail])).toEqual([
+      ['secret_created', created.id, { purpose: 'ssh_key.pin' }],
+      ['secret_replaced', created.id, { purpose: 'ssh_key.pin' }],
+      ['secret_removed', created.id, { purpose: 'ssh_key.pin' }]
+    ])
+  })
+
+  it('writes a row for each secret of a statement that changes several', async () => {
+    await secret()
+    await secret()
+    await accepted(sql`UPDATE qpanel.secret SET ciphertext = ${Buffer.from([5])}`)
+    await accepted(sql`DELETE FROM qpanel.secret`)
+
+    expect((await secretEvents()).map((event) => event.action)).toEqual([
+      'secret_created',
+      'secret_created',
+      'secret_replaced',
+      'secret_replaced',
+      'secret_removed',
+      'secret_removed'
+    ])
+  })
+})

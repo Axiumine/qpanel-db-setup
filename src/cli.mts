@@ -38,17 +38,18 @@ export function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
-/** The user info of a URL as written: everything between `://` and the last `@` of the authority. */
-const USER_INFO = /^[a-z][a-z0-9+.-]*:\/\/([^/?#]*)@/i
+/**
+ * `scheme://user:password@`: the password is what follows the first colon of the user info, up to the last `@` of the authority
+ * (the user name has no colon, and a password may hold an `@`, a colon or a space).
+ */
+const WRITTEN_PASSWORD = /^[a-z][a-z0-9+.-]*:\/\/[^/?#:]*:([^/?#]*)@/i
 
 /**
  * The password exactly as it was typed, which `new URL` does not give back: it escapes a space to `%20` and drops a tab,
  * and a driver that is handed `a %41` quotes it as typed in a message.
  */
 function writtenPassword(url: string): string {
-  const userInfo = USER_INFO.exec(url)?.[1] ?? ''
-  const colon = userInfo.indexOf(':')
-  return colon < 0 ? '' : userInfo.slice(colon + 1)
+  return WRITTEN_PASSWORD.exec(url)?.[1] ?? ''
 }
 
 /** Every string that would give the connection away: the whole URL, and its password as typed, as parsed and decoded. */
