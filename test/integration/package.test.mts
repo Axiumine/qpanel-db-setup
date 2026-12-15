@@ -163,9 +163,11 @@ describe('the repo manifest', () => {
     scripts: Record<string, string>
   }
 
-  // The name of the command is written down, not derived by npm from the scoped package name.
+  // Yarn writes a single bin that is named like the package as the bare path, and puts it back at every install: an object here
+  // would turn into this string in CI and the test would fail there only. npm derives the command from the scoped name.
   it('names its bin, and ships no script that publishes by hand', () => {
-    expect(manifest.bin).toEqual({ 'qpanel-db-setup': 'dist/src/bin.mjs' })
+    expect(manifest.bin).toBe('dist/src/bin.mjs')
+    expect(PACKAGE.split('/')[1]).toBe('qpanel-db-setup')
     expect(manifest.scripts).not.toHaveProperty('upload')
   })
 

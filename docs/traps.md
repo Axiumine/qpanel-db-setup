@@ -83,6 +83,8 @@ is generated and gitignored: never edit it, never commit it. `test/integration/p
 and runs the installed bin; it lists the expected files by walking `src/` and `migrations/`, so a new source file needs no edit there, and
 a new top-level path in `files` does. A dependency the compiled code imports must be in `dependencies`, or that test fails.
 
+⚠️ **Keep `"bin": "dist/src/bin.mjs"` as a string.** Yarn rewrites a single bin that is named like the package to the bare path at every `yarn install`, so an object (`{ "qpanel-db-setup": … }`) passes on a machine that installed long ago and fails in CI's fresh install (0.10.0 was lost to this). After a `yarn add` check `git diff package.json`.
+
 ⚠️ **The bin is `dist/src/bin.mjs`, and the migrations folder is found next to it** (`MIGRATIONS_DIR` in `src/migrator.mts`, relative to the
 module), never relative to the caller's working directory. Do not move `src/` and `migrations/` apart, and do not add a path that assumes the
 repo layout. `create` refuses to run from a copy under `node_modules`.

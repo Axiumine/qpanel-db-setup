@@ -10,7 +10,17 @@ A new migration is a change to every service that installs the package: it reach
 
 ## [Unreleased]
 
-## [0.10.0] - 2026-12-14
+## [0.10.1] - 2026-12-15
+
+### Fixed
+
+- `package.json`: `bin` is the bare path (`"bin": "dist/src/bin.mjs"`), the form Yarn writes back at every install. 0.10.0 had an object, which
+  a fresh install in CI turned into the string, so the manifest test failed there and nowhere else. The command is still `qpanel-db-setup`:
+  npm derives it from the package name, and the test checks that name.
+- **0.10.0 was tagged and never published**: its Release stopped at that test. The tag stays, as the dead tags of `qpanel-common` do;
+  0.10.1 carries everything 0.10.0 announces below.
+
+## [0.10.0] - 2026-12-14 (tagged, never published: see 0.10.1)
 
 ### Added
 
