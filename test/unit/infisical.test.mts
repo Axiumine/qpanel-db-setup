@@ -161,7 +161,8 @@ describe('a run against the test database', () => {
     ['migrate up', () => ['migrate', 'up'], 'DATABASE_MIGRATOR_URL_TEST'],
     ['migrate status', () => ['migrate', 'status'], 'DATABASE_MIGRATOR_URL_TEST'],
     ['master-key rewrap', () => ['master-key', 'rewrap', ...absent()], 'DATABASE_URL_TEST'],
-    ['master-key retire', () => ['master-key', 'retire', '1', ...absent()], 'DATABASE_URL_TEST']
+    ['master-key retire', () => ['master-key', 'retire', '1', ...absent()], 'DATABASE_URL_TEST'],
+    ['admin reset-password', () => ['admin', 'reset-password'], 'DATABASE_URL_TEST']
   ])('asks Infisical for its URL alone when that has no value: %s', async (_label, argv, name) => {
     const env: NodeJS.ProcessEnv = { ...SETTINGS }
     // A URL no driver can read: the command ends before it connects to anything.
@@ -178,7 +179,8 @@ describe('a run against the test database', () => {
   it.each([
     ['migrate up', () => ['migrate', 'up'], 'DATABASE_MIGRATOR_URL_TEST'],
     ['master-key rewrap', () => ['master-key', 'rewrap', ...absent()], 'DATABASE_URL_TEST'],
-    ['master-key retire', () => ['master-key', 'retire', '1', ...absent()], 'DATABASE_URL_TEST']
+    ['master-key retire', () => ['master-key', 'retire', '1', ...absent()], 'DATABASE_URL_TEST'],
+    ['admin reset-password', () => ['admin', 'reset-password'], 'DATABASE_URL_TEST']
   ])('never asks Infisical when its URL has a value: %s', async (_label, argv, name) => {
     const vault = instance({})
 

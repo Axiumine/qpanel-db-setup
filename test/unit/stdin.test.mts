@@ -57,6 +57,12 @@ describe('readFirstLine', () => {
     expect(taken.count).toBe(1)
   })
 
+  it('does not judge what follows the line ending, even bytes of a character that never finishes', async () => {
+    const chunk = new Uint8Array([...bytes('correct horse\n'), 0xe2, 0x82])
+
+    expect(await readFirstLine(stream([chunk]).input)).toBe('correct horse')
+  })
+
   it('reads a character whose bytes arrive in two chunks', async () => {
     const euro = bytes('€')
 

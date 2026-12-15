@@ -530,6 +530,23 @@ describe('main session-key public', () => {
     expect(refused.err.join('\n')).not.toContain('hunter2')
   })
 
+  it('blanks the signing key out of a failure that quotes it, as a command that read a secret does', async () => {
+    const lines: string[] = []
+
+    const code = await main(['session-key', 'public'], {
+      env: { SESSION_SIGNING_KEY: signingKey },
+      out: () => {
+        throw new Error(`the terminal refused ${signingKey}`)
+      },
+      err: (line) => lines.push(line)
+    })
+
+    expect(code).toBe(1)
+    expect(lines).toHaveLength(1)
+    expect(lines.join('\n')).toContain('the terminal refused')
+    expect(lines.join('\n')).not.toContain(signingKey)
+  })
+
   it.each([undefined, ''])('names SESSION_SIGNING_KEY when it is %j, and prints nothing', async (value) => {
     const { code, out, err } = await run(['session-key', 'public'], { SESSION_SIGNING_KEY: value })
 

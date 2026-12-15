@@ -379,6 +379,9 @@ describe('resetAdminPassword', () => {
       ).catch((error: unknown) => error)
 
       expect(failure).toEqual(new Error(AFTER_COMMIT_FAILURE))
+      expect((failure as Error).message).toBe(
+        'The password is reset, but ending the sessions or clearing the login counters failed: run the command again, with the same password.'
+      )
       expect((failure as Error).message).not.toContain('xx-redis-password-that-must-stay-secret')
       expect((await adminRow())?.password_hash).toBe(await fakeHash(NEW_PASSWORD))
       expect(state.out).toEqual(['The password of the admin is reset.'])
