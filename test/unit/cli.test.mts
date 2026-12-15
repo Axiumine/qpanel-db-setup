@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import { readMasterKeyRing, serializeMasterKeyRing } from '@axiumine/qpanel-common/encryption/masterKeyRing'
 import { readKeygrip } from '@axiumine/qpanel-common/session/keygrip'
 import { createKeyspace } from '@axiumine/qpanel-common/session/keyspace'
+import { createSessionSigner, createSessionVerifier, sessionVerifyKeyOf } from '@axiumine/qpanel-common/session/sessionSignature'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { USAGE } from '../../src/arguments.mts'
@@ -71,6 +72,14 @@ describe('secretsOf and redact', () => {
     const url = 'postgres://u:p@ss:w0rd@host/x'
 
     expect(secretsOf(url)).toContain('p@ss:w0rd')
+  })
+
+  it('reads the password as typed after a user name of any length, and not the user name', () => {
+    const url = 'postgresql://qpanel_app:a %41@host/x'
+
+    expect(secretsOf(url)).toContain('a %41')
+    expect(secretsOf(url)).not.toContain('qpanel_app')
+    expect(redact('password a %41 refused', secretsOf(url))).toBe('password *** refused')
   })
 
   it('collects the password of an empty user name, and only from a text that starts with the scheme', () => {
@@ -412,7 +421,7 @@ describe('main master-key rewrap and retire, before any database', () => {
 })
 
 describe('main keygrip', () => {
-  const PASSWORD = 'redis-password-that-must-stay-secret'
+  const PASSWORD = 'xx-redis-password-that-must-stay-secret'
   const prefix = 'qpanel_dev:test:cli-unit:'
   const kek = randomBytes(32).toString('base64')
   const env: NodeJS.ProcessEnv = {
@@ -496,4 +505,86 @@ describe('main keygrip', () => {
     expect(err.join('\n')).not.toContain(PASSWORD)
     expect(err.join('\n')).not.toContain(kek)
   })
+})
+
+describe('main session-key public', () => {
+  const signingKey = randomBytes(32).toString('base64')
+
+  it('prints the public key of SESSION_SIGNING_KEY on one line, which opens what the signing key sealed', async () => {
+    const { code, out, err } = await run(['session-key', 'public'], { SESSION_SIGNING_KEY: signingKey })
+
+    const [printed] = out
+    const sealed = createSessionSigner(signingKey).seal('k', { adminId: '1' })
+    expect({ code, lines: out.length, err }).toEqual({ code: 0, lines: 1, err: [] })
+    expect(printed).toBe(sessionVerifyKeyOf(signingKey))
+    expect(createSessionVerifier(printed ?? '').open('k', sealed)).toEqual({ adminId: '1' })
+  })
+
+  it('never prints the signing key itself, and a key that is no key is refused without quoting it', async () => {
+    const shown = await run(['session-key', 'public'], { SESSION_SIGNING_KEY: signingKey })
+    const refused = await run(['session-key', 'public'], { SESSION_SIGNING_KEY: 'not-a-key-hunter2' })
+
+    expect(shown.out.join('\n')).not.toContain(signingKey)
+    expect({ code: refused.code, out: refused.out }).toEqual({ code: 1, out: [] })
+    expect(refused.err).toHaveLength(1)
+    expect(refused.err.join('\n')).not.toContain('hunter2')
+  })
+
+  it.each([undefined, ''])('names SESSION_SIGNING_KEY when it is %j, and prints nothing', async (value) => {
+    const { code, out, err } = await run(['session-key', 'public'], { SESSION_SIGNING_KEY: value })
+
+    expect({ code, out }).toEqual({ code: 1, out: [] })
+    expect(err.join('\n')).toContain('SESSION_SIGNING_KEY')
+  })
+
+  it('reaches no server: Infisical is not asked for anything', async () => {
+    const fetch = vi.fn()
+
+    const code = await main(['session-key', 'public'], {
+      env: { SESSION_SIGNING_KEY: signingKey, INFISICAL_URL: 'https://infisical.invalid' },
+      out: () => undefined,
+      err: () => undefined,
+      fetch
+    })
+
+    expect(code).toBe(0)
+    expect(fetch).not.toHaveBeenCalled()
+  })
+})
+
+describe('main admin reset-password, before it touches a database', () => {
+  const redisEnv: NodeJS.ProcessEnv = {
+    REDIS_IS_CLUSTER: '1',
+    REDIS_DB1_HOST: '127.0.0.1',
+    REDIS_DB1_PORT: '1',
+    REDIS_DB2_HOST: '127.0.0.1',
+    REDIS_DB2_PORT: '2',
+    REDIS_DB3_HOST: '127.0.0.1',
+    REDIS_DB3_PORT: '3',
+    REDIS_USERNAME: 'qpanel_dev',
+    REDIS_PASSWORD: 'xx-redis-password-that-must-stay-secret',
+    REDIS_KEY: 'qpanel_dev:test:cli-unit:',
+    SESSION_VERIFY_KEY: sessionVerifyKeyOf(randomBytes(32).toString('base64')),
+    DATABASE_URL_TEST: 'postgresql://qpanel_test_app:hunter2@127.0.0.1:1/qpanel_test'
+  }
+
+  it('connects to the Redis cluster by default, and fails at once when no node answers, quoting no password', async () => {
+    const { code, out, err } = await run(['admin', 'reset-password', '--test'], redisEnv)
+
+    expect({ code, out }).toEqual({ code: 1, out: ['Target: Redis namespace qpanel_dev:test:cli-unit:'] })
+    expect(err).toHaveLength(1)
+    expect(err[0]).toMatch(/ECONNREFUSED/)
+    expect(err.join('\n')).not.toContain('xx-redis-password-that-must-stay-secret')
+    expect(err.join('\n')).not.toContain('hunter2')
+  })
+
+  it.each(['REDIS_KEY', 'SESSION_VERIFY_KEY', 'REDIS_IS_CLUSTER', 'REDIS_USERNAME'])(
+    'names %s when it is missing, and opens nothing',
+    async (name) => {
+      const { code, out, err } = await run(['admin', 'reset-password', '--test'], { ...redisEnv, [name]: undefined })
+
+      expect({ code, out }).toEqual({ code: 1, out: [] })
+      expect(err.join('\n')).toContain(name)
+    }
+  )
 })

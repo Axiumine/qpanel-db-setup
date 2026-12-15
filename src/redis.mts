@@ -19,6 +19,20 @@ export interface RedisConfig {
 export type OpenRedis = (config: RedisConfig) => Promise<RedisConnection>
 
 /**
+ * What `admin reset-password` needs of Redis: the commands that end a session and clear a counter (qpanel-common's
+ * `revokeAllSessions` and `clearRateLimit`), every one on a single key, and a way to let go.
+ */
+export interface AdminRedisConnection {
+  hKeys(key: string): Promise<string[]>
+  hGet(key: string, field: string): Promise<string | null | undefined>
+  hDel(key: string, field: string): Promise<unknown>
+  del(key: string): Promise<unknown>
+  close(): Promise<void>
+}
+
+export type OpenAdminRedis = (config: RedisConfig) => Promise<AdminRedisConnection>
+
+/**
  * The cluster the services talk to, described by the variables `@axiumine/koa-utils`' Redis client reads:
  * `REDIS_IS_CLUSTER=1`, the three root nodes `REDIS_DB1..3_HOST` / `_PORT`, `REDIS_USERNAME` and `REDIS_PASSWORD`. Throws
  * a message that names the variable and never quotes a value. qPanel's Redis is a cluster only, so anything but
@@ -34,7 +48,7 @@ export function redisConfigFromEnv(env: NodeJS.ProcessEnv): RedisConfig {
 }
 
 /** Connects to the cluster and returns it as the Keygrip commands see it. Rejects when no root node answers. */
-export const openRedisCluster: OpenRedis = async ({ rootNodes, username, password }) => {
+export const openRedisCluster: OpenRedis & OpenAdminRedis = async ({ rootNodes, username, password }) => {
   const cluster = createCluster({
     rootNodes: rootNodes.map((url) => ({ url })),
     defaults: { username, password }

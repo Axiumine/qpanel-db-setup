@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url'
 
 import { main } from './cli.mts'
 import { findUp, loadEnvFile } from './env.mts'
+import { readPasswordFrom } from './stdin.mts'
 
 // The two env files fill in what the shell did not export (direnv, CI), in the order the tests use: the
 // workspace's shared file (Redis, KEYGRIP_KEK, DATABASE_URL, found by walking up from this repo), then this
@@ -24,5 +25,7 @@ process.exitCode = await main(process.argv.slice(2), {
   },
   err: (line) => {
     console.error(line)
-  }
+  },
+  // The new password of `admin reset-password` comes from a pipe: a terminal would echo it.
+  readPassword: () => readPasswordFrom(process.stdin)
 })

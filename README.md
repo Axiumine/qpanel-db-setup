@@ -12,6 +12,9 @@ service's CI can build the real schema: see [Use from a service's CI](#use-from-
   environment's `qpanel_<env>_migrator` role.
 - **`master-key` and `keygrip` commands** (`src/masterKey*.mts`, `src/secrets.mts`, `src/keygrip.mts`): the key ceremonies of an
   environment, built on the published `@axiumine/qpanel-common`. See [Master key and Keygrip](#master-key-and-keygrip).
+- **`session-key` and `admin` commands** (`src/admin.mts`, `src/stdin.mts`, `src/password.mts`): the public half of the session signing key,
+  and the way out of a forgotten password. See [Session keys](#session-keys) and
+  [Resetting the admin password](#resetting-the-admin-password).
 
 Not a service and not a library: nothing listens on a port and no code imports this package. It is a tool, installed for its bin
 (`qpanel-db-setup`) and for the files it carries. Read the workspace [`../../CLAUDE.md`](../../CLAUDE.md) first, then
@@ -154,7 +157,7 @@ restricts.
 Every `secret` row is encrypted in the application (ADR-007): AES-256-GCM per value, a data key per secret, that key wrapped by
 the **master key file** (`QPANEL_MASTER_KEY_PATH`, a ring of versions) and stamped with its `key_version`. These commands create
 the file, rotate it, and seed the Keygrip key set that signs the refresh cookie. They use `@axiumine/qpanel-common`
-for every cryptographic step (`^0.11.0`, installed from the registry like any consumer would); nothing here implements crypto.
+for every cryptographic step (`^0.16.0`, installed from the registry like any consumer would); nothing here implements crypto.
 
 ```bash
 yarn master-key mint --path <file>                  # a new ring: version 1, current. Refuses an existing file
@@ -256,6 +259,43 @@ Keygrip record was wrapped under.`) and changes nothing. The record has no TTL, 
 
 `--test` is refused by `mint`, `add-version` and the Keygrip commands (there is no test target to switch to). The integration
 tests of the Keygrip commands run as `qpanel_dev` under `qpanel_dev:test:<run id>:` and delete only the keys they wrote.
+
+## Session keys
+
+Every session hash in Redis carries an Ed25519 signature (parent ADR-053), so that a writer of Redis cannot forge a login. The private key,
+`SESSION_SIGNING_KEY` (base64 of 32 random bytes: `openssl rand -base64 32`), is held by the two services that write sessions (login and
+refresh). The services that only read them (resource, logout) and this CLI hold the public key, `SESSION_VERIFY_KEY`, which is not a secret.
+
+```bash
+yarn session-key public       # prints SESSION_VERIFY_KEY for the SESSION_SIGNING_KEY in the environment
+```
+
+It prints one line, the public key, and never the private one. It touches no database, no Redis and no server.
+
+## Resetting the admin password
+
+The way out of a forgotten password or a lock-out, run on a host that holds the database and Redis settings of the environment (the
+workspace's shared env layer, as for Keygrip) and `SESSION_VERIFY_KEY`:
+
+```bash
+read -rs P && printf '%s\n' "$P" | yarn admin reset-password [--test] [--address <ip>]...
+```
+
+The **new password comes in on standard input**, its first line. It is never an argument (a command line is on `ps`, in the shell history
+and in a CI log), never an environment variable, and a terminal is refused: it would show what is typed. The command reads the admin's
+email, holds the password to the policy of the web app (`checkPassword`: the same sentence says what is wrong, and never the password), and
+hashes it with bcrypt at 14 rounds. Then, in this order:
+
+1. One transaction writes the hash, the time of the change and one audit row (`admin_password_reset`: no address, no user agent, no detail).
+2. Every session of the admin ends, the access and the refresh half (`revokeAllSessions`).
+3. The login counters are cleared: the email's global one and, for each `--address`, the one of its network (an IPv6 address stands for its
+   /64) and the one of its pair with the email. Nothing is scanned for (`SCAN` is not allowed to the Redis user): a client address that is
+   not given keeps its counter, which ends by its own TTL within the hour.
+
+Redis is opened **first**: a Redis that cannot be reached stops the run while nothing has changed. A Redis that fails after the commit says
+that the password is reset and to run the command again (a second run ends whatever the first left). The command connects as the **app role**
+(`DATABASE_URL`, or `DATABASE_URL_TEST` with `--test`): it changes rows and never the schema. No output holds the password, the Redis password
+or a key.
 
 ## Tests and gates
 

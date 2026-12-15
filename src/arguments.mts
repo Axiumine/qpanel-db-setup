@@ -1,3 +1,4 @@
+import { isIP } from 'node:net'
 import { parseArgs } from 'node:util'
 
 export type MasterKeyInvocation =
@@ -11,11 +12,25 @@ export type KeygripInvocation =
   | { command: 'keygrip'; action: 'rotate' }
   | { command: 'keygrip'; action: 'retire'; id: string }
 
+export interface SessionKeyInvocation {
+  command: 'session-key'
+  action: 'public'
+}
+
+export interface AdminInvocation {
+  command: 'admin'
+  action: 'reset-password'
+  test: boolean
+  addresses: readonly string[]
+}
+
 export type Invocation =
   | { command: 'up' | 'down' | 'status'; test: boolean }
   | { command: 'create'; name: string }
   | MasterKeyInvocation
   | KeygripInvocation
+  | AdminInvocation
+  | SessionKeyInvocation
 
 export const USAGE = [
   'Usage: qpanel-db-setup <command> [options]   (in a checkout: node src/bin.mts <command> [options])',
@@ -35,7 +50,13 @@ export const USAGE = [
   '  keygrip rotate              mint a new signing key and make it the one that signs',
   '  keygrip retire <id>         drop one signing key, e.g. k1',
   '',
+  '  session-key public          print the public key (SESSION_VERIFY_KEY) of SESSION_SIGNING_KEY, for the services that only read sessions',
+  '',
+  '  admin reset-password        set a new password for the admin, from standard input, end every session and clear the login',
+  '                              counters (the way out of a forgotten password or a lock-out)',
+  '',
   '  --path <file>               the master key file (every master-key command)',
+  '  --address <ip>              a client address whose login counters are cleared (admin reset-password; repeat it)',
   '  --test                      target the test database: DATABASE_MIGRATOR_URL_TEST for up, down and status,',
   '                              DATABASE_URL_TEST for master-key rewrap and retire',
   '                              (without it: DATABASE_MIGRATOR_URL, and DATABASE_URL for those two)'
@@ -47,6 +68,7 @@ const KEY_VERSION_PATTERN = /^[1-9][0-9]*$/
 interface Flags {
   test: boolean
   path: string | undefined
+  addresses: readonly string[]
 }
 
 /**
@@ -60,6 +82,33 @@ function refuseArguments(command: string, rest: readonly string[], firstWord: nu
 
 function refusePath(command: string, { path }: Flags): void {
   if (path !== undefined) throw new Error(`"${command}" does not take --path.`)
+}
+
+function refuseAddresses(command: string, { addresses }: Flags): void {
+  if (addresses.length > 0) throw new Error(`"${command}" does not take --address.`)
+}
+
+function parseSessionKey(rest: readonly string[], flags: Flags): SessionKeyInvocation {
+  const [action, ...operands] = rest
+  if (action === undefined) throw new Error('"session-key" needs an action: public.')
+  if (action !== 'public') throw new Error('Unknown session-key action at word 2: use public.')
+  const name = `session-key ${action}`
+  refuseArguments(name, operands, 3)
+  refusePath(name, flags)
+  refuseAddresses(name, flags)
+  if (flags.test) throw new Error(`"${name}" touches no database, so --test makes no sense.`)
+  return { command: 'session-key', action }
+}
+
+function parseAdmin(rest: readonly string[], flags: Flags): AdminInvocation {
+  const [action, ...operands] = rest
+  if (action === undefined) throw new Error('"admin" needs an action: reset-password.')
+  if (action !== 'reset-password') throw new Error('Unknown admin action at word 2: use reset-password.')
+  const name = `admin ${action}`
+  refuseArguments(name, operands, 3)
+  refusePath(name, flags)
+  if (flags.addresses.some((address) => isIP(address) === 0)) throw new Error('--address takes an IPv4 or IPv6 address.')
+  return { command: 'admin', action, test: flags.test, addresses: flags.addresses }
 }
 
 const MIGRATION_COMMANDS = ['up', 'down', 'status'] as const
@@ -76,16 +125,19 @@ function parseMigration(
 ): Invocation {
   refuseArguments(command, rest, firstWord)
   refusePath(command, flags)
+  refuseAddresses(command, flags)
   return { command, test: flags.test }
 }
 
-function parseMasterKey(rest: readonly string[], { test, path }: Flags): MasterKeyInvocation {
+function parseMasterKey(rest: readonly string[], flags: Flags): MasterKeyInvocation {
+  const { test, path } = flags
   const [action, ...operands] = rest
   if (action === undefined) throw new Error('"master-key" needs an action: mint, add-version, rewrap or retire.')
   if (action !== 'mint' && action !== 'add-version' && action !== 'rewrap' && action !== 'retire') {
     throw new Error('Unknown master-key action at word 2: use mint, add-version, rewrap or retire.')
   }
   const name = `master-key ${action}`
+  refuseAddresses(name, flags)
   if (path === undefined || path === '') throw new Error(`"${name}" needs --path <file>, the master key file.`)
 
   if (action === 'retire') {
@@ -113,6 +165,7 @@ function parseKeygrip(rest: readonly string[], flags: Flags): KeygripInvocation 
   }
   const name = `keygrip ${action}`
   refusePath(name, flags)
+  refuseAddresses(name, flags)
   if (flags.test) throw new Error(`"${name}" works on the Redis namespace REDIS_KEY names, so --test makes no sense.`)
 
   if (action === 'retire') {
@@ -127,14 +180,14 @@ function parseKeygrip(rest: readonly string[], flags: Flags): KeygripInvocation 
   return { command: 'keygrip', action }
 }
 
-const OPTIONS = { test: { type: 'boolean' }, path: { type: 'string' } } as const
+const OPTIONS = { test: { type: 'boolean' }, path: { type: 'string' }, address: { type: 'string', multiple: true } } as const
 
 /** `parseArgs`, with its refusals replaced: its messages quote the option as typed, and `--=<value>` is an option whose name is a value. */
 function readWords(argv: readonly string[]) {
   try {
     return parseArgs({ args: [...argv], allowPositionals: true, options: OPTIONS })
   } catch {
-    throw new Error('Unknown or malformed option: only --test and --path exist, and --path takes a file.')
+    throw new Error('Unknown or malformed option: only --test, --path and --address exist, and --path takes a file.')
   }
 }
 
@@ -142,7 +195,7 @@ function readWords(argv: readonly string[]) {
 export function parseInvocation(argv: readonly string[]): Invocation {
   const { positionals, values } = readWords(argv)
   const [command, ...rest] = positionals
-  const flags: Flags = { test: values.test === true, path: values.path }
+  const flags: Flags = { test: values.test === true, path: values.path, addresses: values.address ?? [] }
 
   // `migrate up` is the spelling of the installed package; `up` alone is the one of this repo's scripts.
   if (command === 'migrate') {
@@ -158,9 +211,12 @@ export function parseInvocation(argv: readonly string[]): Invocation {
     }
     if (flags.test) throw new Error('"create" writes a file and touches no database, so --test makes no sense.')
     refusePath(command, flags)
+    refuseAddresses(command, flags)
     return { command, name }
   }
   if (command === 'master-key') return parseMasterKey(rest, flags)
   if (command === 'keygrip') return parseKeygrip(rest, flags)
+  if (command === 'admin') return parseAdmin(rest, flags)
+  if (command === 'session-key') return parseSessionKey(rest, flags)
   throw new Error(command === undefined ? 'Missing command.' : 'Unknown command at word 1.')
 }

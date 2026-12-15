@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest'
 
 import { parseInvocation, USAGE } from '../../src/arguments.mts'
 
-const OPTION_REFUSAL = new Error('Unknown or malformed option: only --test and --path exist, and --path takes a file.')
+const OPTION_REFUSAL = new Error(
+  'Unknown or malformed option: only --test, --path and --address exist, and --path takes a file.'
+)
 
 describe('parseInvocation', () => {
   it.each(['up', 'down', 'status'] as const)('reads %s, against the main database by default', (command) => {
@@ -73,7 +75,8 @@ describe('parseInvocation', () => {
       ['up', '--force'],
       ['up', '-p'],
       ['up', '--test=yes'],
-      ['master-key', 'mint', '--path']
+      ['master-key', 'mint', '--path'],
+      ['admin', 'reset-password', '--address']
     ]) {
       expect(() => parseInvocation(argv)).toThrow(OPTION_REFUSAL)
     }
@@ -104,7 +107,13 @@ describe('parseInvocation', () => {
       '  keygrip rotate              mint a new signing key and make it the one that signs',
       '  keygrip retire <id>         drop one signing key, e.g. k1',
       '',
+      '  session-key public          print the public key (SESSION_VERIFY_KEY) of SESSION_SIGNING_KEY, for the services that only read sessions',
+      '',
+      '  admin reset-password        set a new password for the admin, from standard input, end every session and clear the login',
+      '                              counters (the way out of a forgotten password or a lock-out)',
+      '',
       '  --path <file>               the master key file (every master-key command)',
+      '  --address <ip>              a client address whose login counters are cleared (admin reset-password; repeat it)',
       '  --test                      target the test database: DATABASE_MIGRATOR_URL_TEST for up, down and status,',
       '                              DATABASE_URL_TEST for master-key rewrap and retire',
       '                              (without it: DATABASE_MIGRATOR_URL, and DATABASE_URL for those two)'
@@ -260,5 +269,85 @@ describe('parseInvocation, keygrip', () => {
 
   it.each(['seed', 'rotate', 'retire'])('refuses --path on keygrip %s', (action) => {
     expect(() => parseInvocation(['keygrip', action, '--path', 'key.json'])).toThrow(`"keygrip ${action}" does not take --path.`)
+  })
+})
+
+describe('parseInvocation, admin reset-password', () => {
+  it('reads it, against the main database and with no address by default', () => {
+    expect(parseInvocation(['admin', 'reset-password'])).toEqual({
+      command: 'admin',
+      action: 'reset-password',
+      test: false,
+      addresses: []
+    })
+  })
+
+  it('reads --test, and every --address in the order given, IPv4 and IPv6', () => {
+    expect(parseInvocation(['admin', 'reset-password', '--test', '--address', '192.0.2.7', '--address', '2001:db8::1'])).toEqual(
+      {
+        command: 'admin',
+        action: 'reset-password',
+        test: true,
+        addresses: ['192.0.2.7', '2001:db8::1']
+      }
+    )
+  })
+
+  it.each(['', 'localhost', '192.0.2.256', '192.0.2', '2001:db8::g', '192.0.2.7/24', ' 192.0.2.7'])(
+    'refuses %j as an address, without quoting it',
+    (address) => {
+      expect(() => parseInvocation(['admin', 'reset-password', '--address', address])).toThrow(
+        new Error('--address takes an IPv4 or IPv6 address.')
+      )
+    }
+  )
+
+  it('refuses a missing or unknown action, and an argument after the action', () => {
+    expect(() => parseInvocation(['admin'])).toThrow('"admin" needs an action: reset-password.')
+    expect(() => parseInvocation(['admin', 'drop'])).toThrow('Unknown admin action at word 2: use reset-password.')
+    expect(() => parseInvocation(['admin', 'reset-password', 'hunter2'])).toThrow(/^"admin reset-password" takes no argument/)
+  })
+
+  it('refuses --path, which no admin command takes', () => {
+    expect(() => parseInvocation(['admin', 'reset-password', '--path', 'key.json'])).toThrow(
+      '"admin reset-password" does not take --path.'
+    )
+  })
+})
+
+describe('parseInvocation, session-key', () => {
+  it('reads session-key public', () => {
+    expect(parseInvocation(['session-key', 'public'])).toEqual({ command: 'session-key', action: 'public' })
+  })
+
+  it('refuses a missing or unknown action, and an argument after the action', () => {
+    expect(() => parseInvocation(['session-key'])).toThrow('"session-key" needs an action: public.')
+    expect(() => parseInvocation(['session-key', 'private'])).toThrow('Unknown session-key action at word 2: use public.')
+    expect(() => parseInvocation(['session-key', 'public', 'extra'])).toThrow(/^"session-key public" takes no argument/)
+  })
+
+  it('refuses --test, --path and --address: it touches no database, no file and no counter', () => {
+    expect(() => parseInvocation(['session-key', 'public', '--test'])).toThrow(
+      '"session-key public" touches no database, so --test makes no sense.'
+    )
+    expect(() => parseInvocation(['session-key', 'public', '--path', 'key.json'])).toThrow(
+      '"session-key public" does not take --path.'
+    )
+    expect(() => parseInvocation(['session-key', 'public', '--address', '192.0.2.7'])).toThrow(
+      '"session-key public" does not take --address.'
+    )
+  })
+})
+
+describe('parseInvocation, --address elsewhere', () => {
+  it.each([
+    [['up'], '"up"'],
+    [['migrate', 'status'], '"status"'],
+    [['create', 'name'], '"create"'],
+    [['master-key', 'mint', '--path', 'key.json'], '"master-key mint"'],
+    [['master-key', 'rewrap', '--path', 'key.json'], '"master-key rewrap"'],
+    [['keygrip', 'seed'], '"keygrip seed"']
+  ])('refuses --address on %j', (argv, name) => {
+    expect(() => parseInvocation([...argv, '--address', '192.0.2.7'])).toThrow(`${name} does not take --address.`)
   })
 })

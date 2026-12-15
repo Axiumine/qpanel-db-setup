@@ -41,6 +41,8 @@
     "migrate:create": "node src/bin.mts create",
     "master-key": "node src/bin.mts master-key",
     "keygrip": "node src/bin.mts keygrip",
+    "admin": "node src/bin.mts admin",
+    "session-key": "node src/bin.mts session-key",
     "lint": "eslint --fix . && prettier --write .",
     "lint:check": "eslint . && prettier --check .",
     "typecheck": "tsc -p tsconfig.json",
@@ -54,7 +56,8 @@
     "hooks:install": "git rev-parse --git-dir > /dev/null 2>&1 && git config core.hooksPath .githooks || true"
   },
   "dependencies": {
-    "@axiumine/qpanel-common": "^0.11.0",
+    "@axiumine/qpanel-common": "^0.16.0",
+    "@node-rs/bcrypt": "^1.10.7",
     "kysely": "^0.29.9",
     "pg": "^8.23.1",
     "redis": "^6"

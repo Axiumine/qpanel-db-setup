@@ -1,12 +1,18 @@
-# A release of this package (ADR-027 of the parent workspace): a pushed tag `v<version>` runs every gate, builds the
-# tarball on a self-hosted runner and publishes it to npmjs.org with npm trusted publishing (OIDC). There is no npm token,
-# no one-time code and no secret anywhere: the publish job is authenticated by the identity of this workflow, which the
-# owner registers once on npmjs.org as the package's trusted publisher (this repository, this file name).
+# A release of this package (ADR-027 and ADR-052 of the parent workspace): a pushed tag `v<version>` runs every gate on the
+# owner's self-hosted runners, builds the tarball on a fresh GitHub-hosted VM and publishes it to npmjs.org with npm trusted
+# publishing (OIDC). There is no npm token, no one-time code and no secret anywhere: the publish job is authenticated by the
+# identity of this workflow, which the owner registers once on npmjs.org as the package's trusted publisher (this repository,
+# this file name, the environment `npm-publish`).
 #
 # ⚠️ Renaming this file breaks publishing until the trusted publisher on npmjs.org names the new one.
 #
-# ⚠️ Every job runs on the owner's self-hosted runners but one: `publish`, because npm trusted publishing accepts no
-# self-hosted runner. A second GitHub-hosted job needs a new decision.
+# ⚠️ The tarball is built on a GitHub-hosted VM that exists for this job alone (S-04): a shared, persistent self-hosted runner
+# builds nothing that is published, because whatever a job leaves there reaches the next one, and a digest computed by the same
+# job that built the file proves nothing. `build` holds no `id-token` and no secret, and runs no dependency script; `publish`
+# holds the `id-token` and checks out nothing, installs nothing and runs none of the package's scripts.
+#
+# ⚠️ Two jobs run on a GitHub-hosted runner, `build` and `publish`, because npm trusted publishing accepts no self-hosted
+# runner and because the tarball must not come from one. Every other job runs on the owner's self-hosted runners.
 #
 # ⚠️ Values reach a shell through `env`, never through `${{ }}` inside a script: a tag name is text anybody with write
 # access chooses.
@@ -32,11 +38,13 @@ jobs:
       contents: read
       actions: read
 
-  pack:
-    name: pack
+  build:
+    name: build
     needs: gates
-    runs-on: [self-hosted, Linux, X64]
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
+    permissions:
+      contents: read
     outputs:
       sha256: ${{ steps.pack.outputs.sha256 }}
     steps:
@@ -76,8 +84,11 @@ jobs:
           "$RUNNER_TEMP/node_modules/.bin/corepack" enable --install-directory "$RUNNER_TEMP/bin"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
 
+      # No lifecycle script of a dependency runs: this VM builds the file that is published.
       - name: Install dependencies
-        run: yarn install --immutable
+        env:
+          YARN_ENABLE_SCRIPTS: 'false'
+        run: yarn install --immutable --mode=skip-build
 
       # `prepack` builds dist/. The tarball gets one fixed name, so that the publish job has nothing to guess.
       - name: Pack
@@ -89,6 +100,8 @@ jobs:
           mv "$directory"/*.tgz "$RUNNER_TEMP/package.tgz"
           digest="$(sha256sum "$RUNNER_TEMP/package.tgz" | cut -d ' ' -f 1)"
           echo "sha256=$digest" >> "$GITHUB_OUTPUT"
+          # Anybody can rebuild this: `git checkout <tag>; yarn install --immutable; npm pack`, and compare.
+          printf 'sha256 of the tarball: `%s`\n' "$digest" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload the package
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -98,12 +111,14 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
-  # The only GitHub-hosted job (ADR-027). It checks out nothing, installs nothing and holds no secret: it takes the tarball
-  # the self-hosted job packed, checks its digest and publishes it, running none of the package's scripts.
+  # It checks out nothing, installs nothing and holds no secret: it takes the tarball `build` made, checks its digest and publishes
+  # it, running none of the package's scripts. `npm-publish` is an environment of this repository that only `v*` tags may use;
+  # it has no reviewer, so a tag push publishes by itself (owner, 2026-12-14), and the trusted publisher on npmjs.org names it.
   publish:
     name: publish
-    needs: pack
+    needs: build
     runs-on: ubuntu-24.04
+    environment: npm-publish
     timeout-minutes: 10
     permissions:
       id-token: write
@@ -123,7 +138,7 @@ jobs:
 
       - name: Check the digest
         env:
-          SHA256: ${{ needs.pack.outputs.sha256 }}
+          SHA256: ${{ needs.build.outputs.sha256 }}
         run: echo "$SHA256  package.tgz" | sha256sum --check --strict
 
       - name: Publish

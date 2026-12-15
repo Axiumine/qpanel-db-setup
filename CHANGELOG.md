@@ -12,6 +12,18 @@ A new migration is a change to every service that installs the package: it reach
 
 ## [0.10.0] - 2026-12-14
 
+### Added
+
+- **`qpanel-db-setup admin reset-password [--test] [--address <ip>]...`** (Phase 21): the way out of a forgotten password or a lock-out. The new
+  password is the first line of standard input (never an argument or a variable; a terminal is refused; at most 1024 characters, UTF-8 only),
+  held to the policy of the web app, hashed with bcrypt at 14 rounds (the new dependency `@node-rs/bcrypt`, the one the services use) and
+  written in one transaction with an `admin_password_reset` audit row. Then every session of the admin ends and the login counters are
+  cleared: the email's, and for each `--address` its network's and its pair's. Redis is opened first, so that a Redis that is down stops the run
+  before anything changed; a Redis that fails after the commit says so, and the command is run again.
+- **`qpanel-db-setup session-key public`**: prints `SESSION_VERIFY_KEY`, the public key of `SESSION_SIGNING_KEY` (parent ADR-053), for the
+  services that only read sessions.
+- Needs `@axiumine/qpanel-common` 0.16.0, which signs the sessions and counts the logins as ADR-049 and ADR-053 say.
+
 ⚠️ A new migration, and `sql/bootstrap.sql` and `redis/bootstrap-acl.sh` change what they create: rerun both per environment (each is safe to
 rerun). A service takes the release by a range bump (`^0.10.0`).
 

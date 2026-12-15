@@ -2,11 +2,15 @@ import type { InfisicalFetch } from '@axiumine/qpanel-common/config/infisical'
 import { createDatabase } from '@axiumine/qpanel-common/db/createDatabase'
 import type { Database } from '@axiumine/qpanel-common/db/schema'
 import { readMasterKeyRing } from '@axiumine/qpanel-common/encryption/masterKeyRing'
+import { createKeyspace } from '@axiumine/qpanel-common/session/keyspace'
+import { createSessionVerifier, sessionVerifyKeyOf } from '@axiumine/qpanel-common/session/sessionSignature'
 import type { Kysely } from 'kysely'
 
-import { type Invocation, type MasterKeyInvocation, parseInvocation, USAGE } from './arguments.mts'
+import { resetAdminPassword } from './admin.mts'
+import { type AdminInvocation, type Invocation, type MasterKeyInvocation, parseInvocation, USAGE } from './arguments.mts'
 import { createMigration } from './create.mts'
 import { assertAppRole, assertMigratorRole, openDatabase } from './database.mts'
+import { requireVariable } from './env.mts'
 import {
   INFISICAL_NAMES,
   INFISICAL_SECRET_PATHS,
@@ -17,7 +21,8 @@ import {
 import { runKeygrip } from './keygrip.mts'
 import { addVersion, mint, retire, rewrap } from './masterKey.mts'
 import { createMigrator, MIGRATIONS_DIR, type Output, runCommand } from './migrator.mts'
-import { type OpenRedis, openRedisCluster } from './redis.mts'
+import { hashPassword } from './password.mts'
+import { type OpenAdminRedis, type OpenRedis, openRedisCluster, redisConfigFromEnv } from './redis.mts'
 import { countSecretsByKeyVersion } from './secrets.mts'
 import { resolveAppTarget, resolveTarget } from './target.mts'
 
@@ -28,6 +33,12 @@ export interface CliContext {
   migrationsDir?: string
   /** How the `keygrip` commands reach Redis. The cluster client of `redis` unless a test hands in another. */
   openRedis?: OpenRedis
+  /** How `admin reset-password` reaches Redis. The same cluster client unless a test hands in another. */
+  openAdminRedis?: OpenAdminRedis
+  /** Where `admin reset-password` takes the new password from: the first line of standard input (bin.mts). Nothing else is a source. */
+  readPassword?: () => Promise<string>
+  /** bcrypt at 14 rounds unless a test hands in a cheaper hash. */
+  hashPassword?: (password: string) => Promise<string>
   /** How Infisical is reached. Node's `fetch` unless a test hands in another. */
   fetch?: InfisicalFetch
 }
@@ -113,6 +124,39 @@ async function runMasterKey(
   return retire(path, version, countOnVersion, io)
 }
 
+/**
+ * `admin reset-password` (Phase 21). Redis is opened **before** the database is touched: a Redis that cannot be reached must stop the
+ * run while nothing has changed, since a reset that cannot end the sessions is half of one. The Redis password and the KEK go to
+ * `secrets` the moment they are read, the database is the app role's (what the services use: the command changes rows and never the
+ * schema), and both connections are closed whatever happens.
+ */
+async function runAdmin(invocation: AdminInvocation, context: CliContext, secrets: string[]): Promise<void> {
+  const { env, out, openAdminRedis = openRedisCluster, readPassword, hashPassword: hash = hashPassword } = context
+  // It ends sessions (`revokeAllSessions` deletes) and writes none, so it reads with the public key: it holds no signing key.
+  const keys = createKeyspace(
+    requireVariable(env, 'REDIS_KEY'),
+    createSessionVerifier(requireVariable(env, 'SESSION_VERIFY_KEY'))
+  )
+  const config = redisConfigFromEnv(env)
+  secrets.push(config.password)
+  // A database that is not named stops the run before it prints or opens anything: Redis is not opened for nothing.
+  resolveAppTarget(invocation.test, env)
+  const deps = {
+    readPassword: readPassword ?? (() => Promise.reject(new Error('This command reads the new password from standard input.'))),
+    hashPassword: hash
+  }
+
+  out(`Target: Redis namespace ${keys.prefix}`)
+  const redis = await openAdminRedis(config)
+  try {
+    await withAppDatabase(invocation.test, env, { out }, secrets, (db) =>
+      resetAdminPassword(db, redis, keys, invocation.addresses, deps, { out }, secrets)
+    )
+  } finally {
+    await redis.close()
+  }
+}
+
 async function runMigration(
   command: 'up' | 'down' | 'status',
   test: boolean,
@@ -138,10 +182,11 @@ async function runMigration(
  * alone (parent ADR-041). The others run with Infisical unreachable.
  */
 function wantedFrom(invocation: Invocation, env: NodeJS.ProcessEnv): Wanted | undefined {
-  if (invocation.command === 'create') return undefined
+  if (invocation.command === 'create' || invocation.command === 'session-key') return undefined
   if (invocation.command === 'master-key' && invocation.action !== 'rewrap' && invocation.action !== 'retire') return undefined
   if (!('test' in invocation && invocation.test)) return { names: INFISICAL_NAMES, secretPaths: INFISICAL_SECRET_PATHS }
-  const name = invocation.command === 'master-key' ? 'DATABASE_URL_TEST' : 'DATABASE_MIGRATOR_URL_TEST'
+  const name =
+    invocation.command === 'master-key' || invocation.command === 'admin' ? 'DATABASE_URL_TEST' : 'DATABASE_MIGRATOR_URL_TEST'
   return env[name] ? undefined : { names: [name], secretPaths: INFISICAL_TEST_SECRET_PATHS }
 }
 
@@ -155,6 +200,13 @@ async function execute(invocation: Invocation, context: CliContext, secrets: str
     await runMasterKey(invocation, env, { out }, secrets)
   } else if (invocation.command === 'keygrip') {
     await runKeygrip(invocation, env, { out }, openRedis, secrets)
+  } else if (invocation.command === 'admin') {
+    await runAdmin(invocation, context, secrets)
+  } else if (invocation.command === 'session-key') {
+    // The public key of the signing key: a plain line, for `SESSION_VERIFY_KEY`. The signing key itself is never printed.
+    const signingKey = requireVariable(env, 'SESSION_SIGNING_KEY')
+    secrets.push(signingKey)
+    out(sessionVerifyKeyOf(signingKey))
   } else {
     await runMigration(invocation.command, invocation.test, env, { out }, migrationsDir, secrets)
   }

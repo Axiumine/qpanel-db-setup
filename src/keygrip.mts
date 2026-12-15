@@ -1,5 +1,12 @@
-import { type KeygripRecord, readKek, retireKeygrip, rotateKeygrip, seedKeygrip } from '@axiumine/qpanel-common/session/keygrip'
-import { createKeyspace, type Keyspace } from '@axiumine/qpanel-common/session/keyspace'
+import {
+  type KeygripKeys,
+  type KeygripRecord,
+  readKek,
+  retireKeygrip,
+  rotateKeygrip,
+  seedKeygrip
+} from '@axiumine/qpanel-common/session/keygrip'
+import { createKeyspace } from '@axiumine/qpanel-common/session/keyspace'
 
 import type { KeygripInvocation } from './arguments.mts'
 import { requireVariable } from './env.mts'
@@ -48,7 +55,7 @@ function done(invocation: KeygripInvocation): string {
   return `Retired key ${invocation.id}`
 }
 
-function change(invocation: KeygripInvocation, redis: RedisConnection, keys: Keyspace, kek: Buffer): Promise<KeygripRecord> {
+function change(invocation: KeygripInvocation, redis: RedisConnection, keys: KeygripKeys, kek: Buffer): Promise<KeygripRecord> {
   if (invocation.action === 'seed') return seedKeygrip(redis, keys, kek)
   if (invocation.action === 'rotate') return rotateKeygrip(redis, keys, kek)
   return retireKeygrip(redis, keys, kek, invocation.id)
