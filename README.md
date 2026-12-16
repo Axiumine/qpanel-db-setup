@@ -50,9 +50,9 @@ fails ends it before anything is touched. For `create`, `master-key mint` and `a
 (parent ADR-040).
 
 With `--test` a command asks only when the one `*_TEST` URL it reads has no value, and for that URL alone, from the folders
-`/shared` and `/qpanel-db-setup` (parent ADR-041). The gates do the same: what the tests need, and `QODANA_TOKEN`, may live
-in those two folders instead of an env file. `.githooks/gate-env.mjs` fetches only the names that have no value, and prints
-names only. Both folders must exist. CI has no `INFISICAL_*` setting and never asks.
+`/shared` and `/qpanel-db-setup` (parent ADR-041). The tests do the same: what they need may live in those two folders instead of an
+env file. `QODANA_TOKEN` lives there only: the Qodana gate takes it from Infisical whatever the shell or an env file holds.
+`.githooks/gate-env.mjs` reads Infisical with the official SDK, `@infisical/sdk` (parent ADR-055), and prints names only. Both folders must exist. CI has no `INFISICAL_*` setting and never asks.
 
 ⚠️ The migrator's URL goes in a project of its own, never in one a service's identity can read: set that project's
 settings, and `INFISICAL_SECRET_PATHS=/`, for the migrating run only.
