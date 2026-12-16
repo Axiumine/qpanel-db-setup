@@ -55,7 +55,7 @@
   },
   "dependencies": {
     "@axiumine/qpanel-common": "^0.16.0",
-    "@node-rs/bcrypt": "^1.10.7",
+    "@node-rs/bcrypt": "^2.0.0",
     "kysely": "^0.29.9",
     "pg": "^8.23.1",
     "redis": "^6"
