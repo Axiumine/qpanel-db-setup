@@ -5,5 +5,5 @@ export const BCRYPT_ROUNDS = 14
 
 /** bcrypt at 14 rounds, which takes a quarter of a second by design. */
 export function hashPassword(password: string): Promise<string> {
-  return hash(password, BCRYPT_ROUNDS)
+  return hash(password, { cost: BCRYPT_ROUNDS })
 }

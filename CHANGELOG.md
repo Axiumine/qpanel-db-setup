@@ -10,6 +10,10 @@ A new migration is a change to every service that installs the package: it reach
 
 ## [Unreleased]
 
+### Changed
+
+- `@node-rs/bcrypt` is `^2.0.0`. New hashes are the same `$2b$` strings at 14 rounds, and a hash written by 1.x still verifies (a test holds one).
+
 ## [0.10.1] - 2026-12-15
 
 ### Fixed
