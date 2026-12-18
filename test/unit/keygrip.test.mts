@@ -114,7 +114,8 @@ describe('openRedisCluster', () => {
     )
 
     expect(error).toBeInstanceOf(Error)
-    expect((error as Error).message).toMatch(/ECONNREFUSED/)
+    // A closed port is refused on a workstation and answered "no route" by the egress guard of the hardened runner (ADR-051).
+    expect((error as Error).message).toMatch(/ECONNREFUSED|EHOSTUNREACH/)
     expect((error as Error).message).not.toContain(PASSWORD)
   })
 })
