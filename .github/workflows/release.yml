@@ -33,10 +33,12 @@ jobs:
   gates:
     uses: ./.github/workflows/gates.yml
     # What gates.yml asks for: `actions: read` serves its documentation-only decision, which a tag never takes, and a
-    # called workflow that asks for more than its caller job grants fails the whole run.
+    # called workflow that asks for more than its caller job grants fails the whole run. `id-token: write` is for its `qodana` job
+    # alone (parent ADR-057): the other jobs of gates.yml ask for none, and `build` and `publish` below are not touched by it.
     permissions:
       contents: read
       actions: read
+      id-token: write
 
   build:
     name: build
