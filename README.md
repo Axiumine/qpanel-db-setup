@@ -50,9 +50,8 @@ fails ends it before anything is touched. For `create`, `master-key mint` and `a
 (parent ADR-040).
 
 With `--test` a command asks only when the one `*_TEST` URL it reads has no value, and for that URL alone, from the folders
-`/shared` and `/qpanel-db-setup` (parent ADR-041). The tests do the same: what they need may live in those two folders instead of an
-env file. `QODANA_TOKEN` lives there only: the Qodana gate takes it from Infisical whatever the shell or an env file holds.
-`.githooks/gate-env.mjs` reads Infisical with the official SDK, `@infisical/sdk` (parent ADR-055), and prints names only. Both folders must exist. CI has no `INFISICAL_*` setting and never asks.
+`/shared` and `/qpanel-db-setup` (parent ADR-041). Both folders must exist. The hooks and the tests never ask Infisical: what they need
+comes from the shell or an env file. CI has no `INFISICAL_*` setting and never asks.
 
 ⚠️ The migrator's URL goes in a project of its own, never in one a service's identity can read: set that project's
 settings, and `INFISICAL_SECRET_PATHS=/`, for the migrating run only.
@@ -305,7 +304,7 @@ yarn test:cov        # 100% statements, branches, functions and lines, plus the 
 ```
 
 `test/unit` needs no database. `test/integration` runs against `qpanel_test` (`DATABASE_MIGRATOR_URL_TEST` from `.env`,
-`DATABASE_URL_TEST` from the workspace `.env.shared`, either of them from Infisical when no file holds it): it reverts and replays every migration, then proves each constraint,
+`DATABASE_URL_TEST` from the workspace `.env.shared`): it reverts and replays every migration, then proves each constraint,
 foreign-key rule, trigger and privilege with a statement that must succeed or fail, and runs `master-key rewrap` and `retire`
 over secrets that `qpanel-common` encrypted under rings of random keys made by the test. Never point those variables at another
 database. `test/integration/package.test.mts` runs `npm pack` (which builds `dist/`), installs the tarball under a `node_modules` folder and
@@ -315,7 +314,8 @@ layer, as `qpanel_dev`: `test/support/redis.mts` refuses any other user, works u
 the keys it saw (the ACL has no `SCAN`). `yarn test:mutation` (Stryker, break at 100) is run by `pre-push` and CI, never by hand.
 
 The same gates run in the git hooks (`.githooks/`, armed by `yarn install`) and in `.github/workflows/gates.yml`, which also
-proves `sql/bootstrap.sql` and `redis/bootstrap-acl.sh` against PostgreSQL 18.7 and a Redis cluster.
+proves `sql/bootstrap.sql` and `redis/bootstrap-acl.sh` against PostgreSQL 18.7 and a Redis cluster. Qodana runs once per release in CI
+(parent ADR-057); there is no local Qodana gate.
 
 A documentation-only change (a root `*.md` or a `docs/**/*.md`, added or edited) skips the slow gates: `pre-push` and CI run semgrep,
 trivy and lint only (workspace ADR-032, `.githooks/docs-only.sh`). Anything else runs every gate. ⚠️ Do not **add** a root `README*` or

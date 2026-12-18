@@ -1,14 +1,13 @@
 #!/usr/bin/env bash
-# pre-commit — secret guard, then lint and types where declared, the coverage gate and Qodana.
+# pre-commit — secret guard, then lint and types where declared, and the coverage gate.
 #
 # Installed as a per-repo copy (not a symlink: nothing else can move out from
-# under it). Five independent checks, cheapest first — check 0 reads the
-# working tree, checks 1-4 the staged index:
+# under it). Four independent checks, cheapest first — check 0 reads the
+# working tree, checks 1-3 the staged index:
 #   0. a working-tree env line the parsers here disagree on -> block
 #   1. staged PATH looks like a secret file             -> block
 #   2. staged ADDED LINES contain a high-entropy secret -> block
 #   3. lint / types, when package.json declares them, and the suite red or coverage < 100% -> block
-#   4. Qodana finds a critical/high problem             -> block  (see below)
 #
 # Patterns are deliberately narrow enough that the committed `env.example` /
 # `env.shared.example` placeholder templates pass, and a line that is a
@@ -326,20 +325,16 @@ fi
 # missing prerequisite blocks: there is no warn-and-continue mode.
 # ---------------------------------------------------------------------------
 if [ ! -f package.json ]; then
-	echo 'pre-commit: secret guard passed. No package.json yet — the lint, type, coverage and Qodana gates start once it exists.'
+	echo 'pre-commit: secret guard passed. No package.json yet — the lint, type and coverage gates start once it exists.'
 	exit 0
 fi
 
 # ---------------------------------------------------------------------------
-# Gates 3 to 6 — lint and types where this package declares them, then coverage,
-# then Qodana: inspections and taint analysis over the sources, the SCA
-# vulnerable-dependency check and the third-party license audit. Same bars as
-# .githooks/pre-push, before the commit instead of after the push.
+# Gate 3 — lint and types where this package declares them, then coverage. Same
+# bars as .githooks/pre-push, before the commit instead of after the push.
 #
-# The thresholds live in the vitest config (`thresholds: { 100: true }`) and in
-# qodana.yaml (severityThresholds critical 0 / high 0, testCoverageThresholds
-# 100/100, raiseLicenseProblems, the licenseRules matrix). This hook never softens
-# either. It only decides *when* they run.
+# The threshold lives in the vitest config (`thresholds: { 100: true }`). This hook
+# never softens it. It only decides *when* it runs.
 #
 # ⚠️ qpanel-db-setup has not decided its toolchain yet: eslint, prettier and
 # TypeScript may or may not be here. So the lint and type gates are keyed on what
@@ -361,13 +356,12 @@ fi
 # Ahead of every gate: node. They shell out to yarn. Yarn 4 does not enforce
 # `engines.node`, so the check below is the enforcement.
 #
-# Bypass: `git commit --no-verify` (whole hook) · `SKIP_QODANA=1 git commit`
-# (scan only, the secret guard and the coverage gate above still run).
+# Bypass: `git commit --no-verify` (whole hook).
 # ---------------------------------------------------------------------------
 
 # Only these can move a verdict: the sources and the test suite, the SQL and Redis
 # bootstrap the integration suite may replay, the semgrep rules, the dependency
-# manifests (SCA + license audit), the scan, test and lint configs, and the hooks
+# manifests (SCA), the test and lint configs, and the hooks
 # themselves. Deletions count — dropping a test file lowers coverage as surely as
 # adding untested code — so D stays in the filter. Docs, the env template and
 # .gitignore do not.
@@ -378,7 +372,7 @@ fi
 # that can widen the hole this gate exists to close — would otherwise be the commit
 # that ran no gate at all.
 RELEVANT_PATHS='^(migrations/|seed/|sql/|redis/|src/|lib/|scripts/|test/|semgrep/|\.githooks/|package\.json$|yarn\.lock$'
-RELEVANT_PATHS+='|qodana\.(yaml|sh)$|vitest[^/]*\.m?[jt]s$|tsconfig[^/]*\.json$|stryker[^/]*\.config\.m?[jt]s$'
+RELEVANT_PATHS+='|vitest[^/]*\.m?[jt]s$|tsconfig[^/]*\.json$|stryker[^/]*\.config\.m?[jt]s$'
 RELEVANT_PATHS+='|eslint\.config\.m?[jt]s$|\.prettier(rc|ignore)$|coverage-exempt\.txt$)'
 
 # Same reasoning as the secret guard's list above: unguarded, a failed `git diff` is
@@ -390,7 +384,7 @@ if ! STAGED="$(git diff --cached --name-only --diff-filter=ACMRD)"; then
 fi
 
 if [ -z "$STAGED" ] || ! grep -Eq "$RELEVANT_PATHS" <<< "$STAGED"; then
-	echo 'pre-commit: no source/config changes staged — lint, type, coverage and Qodana gates skipped.'
+	echo 'pre-commit: no source/config changes staged — lint, type and coverage gates skipped.'
 	exit 0
 fi
 
@@ -537,8 +531,7 @@ datastore_keys_missing() {
 }
 
 MISSING_KEYS="$(datastore_keys_missing)"
-# With Infisical set up, the suite's loader fetches them, or says why it cannot (ADR-041).
-if [ -n "$MISSING_KEYS" ] && ! node "$ROOT/.githooks/gate-env.mjs" --configured; then
+if [ -n "$MISSING_KEYS" ]; then
 	gate_block "the coverage gate needs the PostgreSQL test database (DATABASE_MIGRATOR_URL_TEST, role qpanel_test_migrator), and these keys have no value (names only): $MISSING_KEYS" \
 		'# values: env.example lists each key and where it comes from. The shared ones live in the' \
 		'# workspace .env.shared (cp env.shared.example .env.shared; cp envrc .envrc; direnv allow)' \
@@ -576,83 +569,4 @@ EOF
 fi
 
 echo 'pre-commit: 100% coverage held.'
-
-if [ -n "${SKIP_QODANA:-}" ]; then
-	echo 'pre-commit: Qodana gate skipped — SKIP_QODANA is set.' >&2
-	exit 0
-fi
-
-if ! command -v qodana > /dev/null 2>&1; then
-	gate_block 'the qodana CLI is not in PATH.' \
-		'# install it, then re-run the commit:' \
-		'https://github.com/JetBrains/qodana-cli#installation'
-fi
-
-if ! command -v docker > /dev/null 2>&1; then
-	gate_block 'docker not found in PATH — the CLI runs the linter in a container.' \
-		'# install Docker Engine, then re-run the commit:' \
-		'https://docs.docker.com/engine/install/'
-fi
-
-if ! docker info > /dev/null 2>&1; then
-	gate_block 'docker daemon not reachable.' \
-		'sudo systemctl start docker'
-fi
-
-for required in qodana.yaml qodana.sh; do
-	if [ ! -f "$ROOT/$required" ]; then
-		gate_block "$required missing from the repo root." \
-			"git checkout $required"
-	fi
-done
-
-# Track the image declared in qodana.yaml rather than hard-coding a tag here, so
-# bumping the version in one place cannot leave the hook scanning with an older
-# linter than CI.
-LINTER="$(grep -oE 'jetbrains/qodana-js:[0-9][0-9.]*' "$ROOT/qodana.yaml" | head -n 1 || true)"
-
-if [ -z "$LINTER" ]; then
-	gate_block "no 'jetbrains/qodana-js:<version>' image line found in qodana.yaml." \
-		'# restore the `image:` key, then re-run the commit:' \
-		'git checkout qodana.yaml'
-fi
-
-# The CLI would pull this itself. Blocking instead keeps a slow or unreachable
-# Docker Hub from turning into a failed commit: one explicit pull per image
-# bump, versus a network flake on any commit.
-if ! docker image inspect "$LINTER" > /dev/null 2>&1; then
-	gate_block "linter image $LINTER not present locally." \
-		"docker pull $LINTER"
-fi
-
-# qodana.sh takes the token from Infisical only (parent ADR-055), and never prints it. Here: whether Infisical is set up.
-if ! node "$ROOT/.githooks/gate-env.mjs" --configured; then
-	gate_block "Infisical is not set up — QODANA_TOKEN comes from there only, and Qodana 2023.2+ refuses to start without one." \
-		'# set the INFISICAL_* settings in the workspace .env.shared (env.shared.example)'
-fi
-
-echo "pre-commit: running Qodana ($LINTER)…"
-
-# SKIP_TESTS=1 reuses the coverage/lcov.info just written above instead of
-# re-running the suite inside qodana.sh.
-if ! SKIP_TESTS=1 "$ROOT/qodana.sh" --results-dir "$ROOT/.qodana/results"; then
-	cat >&2 << 'EOF'
-
-pre-commit: BLOCKED — Qodana failed.
-
-The gate lives in qodana.yaml: testCoverageThresholds 100 total / 100 fresh,
-plus the SCA vulnerable-dependency check and the license audit. Findings are
-listed above, with a report link on qodana.cloud.
-
-Local SARIF: .qodana/results/qodana.sarif.json
-
-This exit code also covers infrastructure failures (daemon died mid-scan, out of
-disk). If the report shows no findings, it was not a finding.
-
-Bypass once (coverage and pre-push still gate): SKIP_QODANA=1 git commit
-EOF
-	exit 1
-fi
-
-echo 'pre-commit: Qodana clean. Proceeding with commit.'
 exit 0

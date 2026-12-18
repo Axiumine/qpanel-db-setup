@@ -12,6 +12,9 @@ A new migration is a change to every service that installs the package: it reach
 
 ### Changed
 
+- Repo plumbing, **ships no change to the installed package's behaviour**: the local Qodana gate is gone from `pre-commit` and `pre-push`,
+  with `qodana.sh` and `.githooks/gate-env.mjs`, the Infisical reader the gates used (and the dev dependency `@infisical/sdk`). The hooks and
+  the tests no longer ask Infisical for anything; the commands still do, as the README says. Qodana runs once per release in CI (parent ADR-057).
 - `@node-rs/bcrypt` is `^2.0.0`. New hashes are the same `$2b$` strings at 14 rounds, and a hash written by 1.x still verifies (a test holds one).
 
 ## [0.10.1] - 2026-12-15
