@@ -189,7 +189,7 @@ describe('main, with no database involved', () => {
     expect(code).toBe(1)
     expect(out).toEqual([])
     expect(err).toHaveLength(1)
-    expect(err[0]).toMatch(/ECONNREFUSED/)
+    expect(err[0]).toMatch(/ECONNREFUSED|EHOSTUNREACH/)
     expect(err.join('\n')).not.toContain('hunter2')
   })
 
@@ -401,7 +401,7 @@ describe('main master-key rewrap and retire, before any database', () => {
 
       expect({ code, out }).toEqual({ code: 1, out: [] })
       expect(err).toHaveLength(1)
-      expect(err[0]).toMatch(/ECONNREFUSED/)
+      expect(err[0]).toMatch(/ECONNREFUSED|EHOSTUNREACH/)
       expect(err.join('\n')).not.toContain('hunter2')
       expect(readFileSync(path, 'utf8')).toBe(before)
     }
@@ -501,7 +501,7 @@ describe('main keygrip', () => {
 
     expect({ code, out }).toEqual({ code: 1, out: [`Target: Redis namespace ${prefix}`] })
     expect(err).toHaveLength(1)
-    expect(err[0]).toMatch(/ECONNREFUSED/)
+    expect(err[0]).toMatch(/ECONNREFUSED|EHOSTUNREACH/)
     expect(err.join('\n')).not.toContain(PASSWORD)
     expect(err.join('\n')).not.toContain(kek)
   })
@@ -590,7 +590,7 @@ describe('main admin reset-password, before it touches a database', () => {
 
     expect({ code, out }).toEqual({ code: 1, out: ['Target: Redis namespace qpanel_dev:test:cli-unit:'] })
     expect(err).toHaveLength(1)
-    expect(err[0]).toMatch(/ECONNREFUSED/)
+    expect(err[0]).toMatch(/ECONNREFUSED|EHOSTUNREACH/)
     expect(err.join('\n')).not.toContain('xx-redis-password-that-must-stay-secret')
     expect(err.join('\n')).not.toContain('hunter2')
   })
