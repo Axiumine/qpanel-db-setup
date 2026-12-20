@@ -173,6 +173,14 @@ jobs:
           -v backup_password="$CI_BACKUP_PASSWORD"
           -f - < sql/bootstrap.sql
 
+      # An environment made before the limit was part of every run has the old one, and a limit changed by hand differs too: the
+      # rerun below must bring the app role back to the script's figure, whatever it was. 7 is a figure the script never sets.
+      - name: Drift the app role's connection limit, so the second run has something to correct
+        if: steps.docs.outputs.docs_only != 'true'
+        run: >-
+          docker exec -i ${{ job.services.postgres.id }}
+          psql -U postgres -v ON_ERROR_STOP=1 -c "ALTER ROLE qpanel_test_app CONNECTION LIMIT 7"
+
       - name: Bootstrap PostgreSQL, second run (idempotent)
         if: steps.docs.outputs.docs_only != 'true'
         run: >-
@@ -205,7 +213,7 @@ jobs:
           # Exactly three roles for this environment: all can log in, none is a superuser or can create
           # databases or roles, each has a password, and the connection limits are the script's own.
           expect 'the three roles of env=test, and only those' \
-            $'qpanel_test_app:true:false:false:false:40:true\nqpanel_test_backup:true:false:false:false:3:true\nqpanel_test_migrator:true:false:false:false:5:true' \
+            $'qpanel_test_app:true:false:false:false:400:true\nqpanel_test_backup:true:false:false:false:3:true\nqpanel_test_migrator:true:false:false:false:5:true' \
             "$(pg -c "SELECT rolname || ':' || rolcanlogin || ':' || rolsuper || ':' || rolcreatedb || ':' || rolcreaterole || ':' || rolconnlimit || ':' || (rolpassword IS NOT NULL) FROM pg_authid WHERE rolname LIKE 'qpanel\_%' ORDER BY rolname")"
 
           expect 'the database exists once, and is owned by the migrator' \

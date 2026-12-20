@@ -12,6 +12,9 @@ A new migration is a change to every service that installs the package: it reach
 
 ### Changed
 
+- `sql/bootstrap.sql` sets the app role's connection limit at every run, not only when it creates the role: **400 for `env=test`**, 40 for
+  the others. A rerun brings an older environment, or a limit changed by hand, back to that figure. The test database serves the Stryker
+  workers of every suite at once (workspace ADR-026); production keeps 40. A new `qpanel_test` role is created at 40 and raised to 400 in the same run.
 - Repo plumbing, **ships no change to the installed package's behaviour**: the local Qodana gate is gone from `pre-commit` and `pre-push`,
   with `qodana.sh` and `.githooks/gate-env.mjs`, the Infisical reader the gates used (and the dev dependency `@infisical/sdk`). The hooks and
   the tests no longer ask Infisical for anything; the commands still do, as the README says. Qodana runs once per release in CI (parent ADR-057).

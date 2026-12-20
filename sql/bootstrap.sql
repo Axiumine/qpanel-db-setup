@@ -75,6 +75,15 @@ SELECT NOT EXISTS (SELECT FROM pg_roles WHERE rolname = :'migrator') AS new_migr
 \if :new_app
   CREATE ROLE :"app" LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS CONNECTION LIMIT 40;
 \endif
+-- The app role's connection limit is set at every run, not only when the role is created, so a rerun brings an environment made
+-- earlier, or a limit changed by hand, back to the figure of this file. 40 in every environment but `test`: in production the four
+-- services share the role, and 40 keeps one of them from taking the server. The test database serves the Stryker workers of every
+-- suite at once, 8 connections a worker, on a server that allows 5000 connections: 400 is a ceiling above what 28 workers hold and
+-- small enough that one runaway suite cannot take a tenth of the server (workspace ADR-026).
+SELECT CASE :'env' WHEN 'test' THEN 400 ELSE 40 END AS app_limit
+\gset
+ALTER ROLE :"app" CONNECTION LIMIT :app_limit;
+
 -- A dump takes one connection; the other two are for a person looking at what it sees.
 \if :new_backup
   CREATE ROLE :"backup" LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS CONNECTION LIMIT 3;
