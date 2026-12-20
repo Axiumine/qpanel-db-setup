@@ -404,7 +404,7 @@ The same in every environment, each on its own database only:
 
 | | `qpanel_<env>_migrator` | `qpanel_<env>_app` | `qpanel_<env>_backup` |
 |---|---|---|---|
-| Log in | yes, at most 5 connections | yes, at most 40 connections | yes, at most 3 connections |
+| Log in | yes, at most 5 connections | yes, at most 40 connections (400 in `qpanel_test`, set at every run) | yes, at most 3 connections |
 | Superuser, create databases or roles, replication, bypass RLS | no | no | no |
 | Connect to `qpanel_<env>` | yes, as owner | yes (`CONNECT` only) | yes (`CONNECT` only) |
 | Connect to another environment's database | no | no | no |
