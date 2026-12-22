@@ -9,7 +9,7 @@ import {
 } from '@axiumine/qpanel-common/encryption/masterKeyRing'
 import type { Kysely } from 'kysely'
 
-import { assertPrivateDirectory, type FileOps, replaceFile, writeNewFile } from './masterKeyFile.mts'
+import { assertPrivateDirectory, type FileOps, replaceFile, withFileLock, writeNewFile } from './masterKeyFile.mts'
 import type { Output } from './migrator.mts'
 import { countSecretsByKeyVersion, recordRewrap, type RewrapProgress, rewrapSecrets } from './secrets.mts'
 
@@ -37,14 +37,22 @@ export async function mint(path: string, io: Output, ops?: FileOps): Promise<voi
 
 /**
  * `master-key add-version`, step 1 of a rotation: a new random key, one version above the highest, current from now on.
- * The old versions stay in the file, so every secret still opens. The file is replaced atomically, mode 0600.
+ * The old versions stay in the file, so every secret still opens. The file is replaced atomically, mode 0600, under the
+ * file's lock from the read to the rename.
  */
 export async function addVersion(path: string, io: Output, ops?: FileOps): Promise<void> {
-  const ring = readMasterKeyRing(path)
   await assertPrivateDirectory(dirname(path))
-  const next = addMasterKeyVersion(ring)
-  await replaceFile(path, serializeMasterKeyRing(next), ops)
-  io.out(`Added master key version ${next.current} to ${path} and made it current. Versions in the file: ${versionsOf(next)}.`)
+  await withFileLock(
+    path,
+    async () => {
+      const next = addMasterKeyVersion(readMasterKeyRing(path))
+      await replaceFile(path, serializeMasterKeyRing(next), ops)
+      io.out(
+        `Added master key version ${next.current} to ${path} and made it current. Versions in the file: ${versionsOf(next)}.`
+      )
+    },
+    ops
+  )
 }
 
 /** How many secrets are on each key version, as the commands print it. */
@@ -100,7 +108,8 @@ export async function rewrap(db: Kysely<Database>, ring: MasterKeyRing, io: Outp
  * `master-key retire <version>`, step 3: drops an old key version from the file once no secret uses it. Never the current
  * one, never a version the file does not have. `countOnVersion` answers how many secrets are on a version (it is only
  * called when the file allows the retirement, so a refusal needs no database), and any secret on it refuses the run:
- * without its key that secret is lost. The file is replaced atomically.
+ * without its key that secret is lost. The file is replaced atomically. Its lock is held from the read to the rename,
+ * across the wait for the database, so that a version added in between is never written over.
  */
 export async function retire(
   path: string,
@@ -109,21 +118,29 @@ export async function retire(
   io: Output,
   ops?: FileOps
 ): Promise<void> {
-  const ring = readMasterKeyRing(path)
-  if (version === ring.current) {
-    throw new Error(`Key version ${version} is the current one and cannot be retired: add a newer version first.`)
-  }
-  if (!ring.keys.has(version)) throw new Error(`${path} has no master key version ${version}.`)
   await assertPrivateDirectory(dirname(path))
+  await withFileLock(
+    path,
+    async () => {
+      const ring = readMasterKeyRing(path)
+      if (version === ring.current) {
+        throw new Error(`Key version ${version} is the current one and cannot be retired: add a newer version first.`)
+      }
+      if (!ring.keys.has(version)) throw new Error(`${path} has no master key version ${version}.`)
 
-  const using = await countOnVersion(version)
-  if (using > 0) {
-    throw new Error(`${using} secret(s) still use key version ${version}: run master-key rewrap first. The file is unchanged.`)
-  }
+      const using = await countOnVersion(version)
+      if (using > 0) {
+        throw new Error(
+          `${using} secret(s) still use key version ${version}: run master-key rewrap first. The file is unchanged.`
+        )
+      }
 
-  const keys = new Map(ring.keys)
-  keys.delete(version)
-  const next = { current: ring.current, keys }
-  await replaceFile(path, serializeMasterKeyRing(next), ops)
-  io.out(`Retired master key version ${version} from ${path}. Versions left: ${versionsOf(next)}.`)
+      const keys = new Map(ring.keys)
+      keys.delete(version)
+      const next = { current: ring.current, keys }
+      await replaceFile(path, serializeMasterKeyRing(next), ops)
+      io.out(`Retired master key version ${version} from ${path}. Versions left: ${versionsOf(next)}.`)
+    },
+    ops
+  )
 }

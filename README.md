@@ -193,8 +193,12 @@ through the same redaction as the migrator's (`src/cli.mts`). They print no secr
   path and the version only.
 - `add-version` rewrites the file **atomically**: a temporary file in the same directory (`.<name>.<uuid>.tmp`, mode 0600),
   written, `fsync`ed, renamed over the file. A crash leaves the old file whole or the new one whole. It prints the versions in
-  the file, never a key. Run it from a single shell: two concurrent `add-version` runs would each add the same next number and
-  one would win silently.
+  the file, never a key.
+- `add-version` and `retire` hold a **lock**, `<file>.lock` beside the file (empty, mode 0600, created exclusively), from the
+  read of the file to the rename: two of them at once would each write what it read, and the key the other had added would be
+  gone, with every secret under it. The second one is refused and the file is unchanged. A command that is killed leaves the
+  lock behind. No command removes a lock it did not make: delete it yourself, **only when no `master-key` command is running
+  on that file** (on any host that shares it).
 - The file is read the way the services read it (`readMasterKeyRing`): a symbolic link, a file that is not a regular file, or
   any group/other permission bit is refused.
 - Keep the file out of the repo and out of backups that other people can read. **Losing it destroys every secret** (parent

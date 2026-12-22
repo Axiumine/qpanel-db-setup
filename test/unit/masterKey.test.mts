@@ -410,3 +410,104 @@ describe('retire', () => {
     expect(out).toEqual([])
   })
 })
+
+describe('the lock that add-version and retire hold on the master key file', () => {
+  const locked = (path: string): string =>
+    `The lock file ${path}.lock exists: another master-key add-version or retire is changing ${path}, or one was killed ` +
+    'before it removed the lock. Delete the lock file only when no master-key command is running on this master key file, ' +
+    'then run the command again. The master key file is unchanged.'
+  const caught = (run: Promise<void>): Promise<unknown> =>
+    run.then(
+      () => 'it ran',
+      (error: unknown) => error
+    )
+
+  it('keeps add-version out from the moment retire reads the ring until it has written it', async () => {
+    const path = ringFile(ringOf([1, 2], 2))
+    let during: unknown
+
+    await retire(
+      path,
+      1,
+      async () => {
+        during = await caught(addVersion(path, lines().io))
+        return 0
+      },
+      lines().io
+    )
+
+    expect(during).toMatchObject({ message: locked(path) })
+    expect(describeFile(path)).toEqual({ current: 2, keys: { '2': keyOf(2) } })
+    expect(readdirSync(dir)).toEqual(['key.json'])
+  })
+
+  it('keeps a second add-version out until the first has written its key', async () => {
+    const path = ringFile(ringOf([1], 1))
+    const second = lines()
+    let during: unknown
+    const ops: FileOps = {
+      ...nodeFileOps,
+      rename: async (from, to) => {
+        during = await caught(addVersion(path, second.io))
+        await nodeFileOps.rename(from, to)
+      }
+    }
+
+    await addVersion(path, lines().io, ops)
+
+    expect(during).toMatchObject({ message: locked(path) })
+    expect(second.out).toEqual([])
+    expect(Object.keys(describeFile(path).keys)).toEqual(['1', '2'])
+    expect(readdirSync(dir)).toEqual(['key.json'])
+  })
+
+  it('is an empty file beside the ring, for its owner alone, while retire waits for the database', async () => {
+    const path = ringFile(ringOf([1, 2], 2))
+    let seen: unknown
+
+    await retire(
+      path,
+      1,
+      () => {
+        seen = { mode: mode(`${path}.lock`), text: readFileSync(`${path}.lock`, 'utf8') }
+        return Promise.resolve(0)
+      },
+      lines().io
+    )
+
+    expect(seen).toEqual({ mode: 0o600, text: '' })
+  })
+
+  it.each([
+    ['add-version', (path: string) => addVersion(path, lines().io)],
+    ['retire', (path: string) => retire(path, 1, () => Promise.reject(new Error('the database was asked')), lines().io)]
+  ])('%s refuses a lock that is already there, names it, and leaves it and the ring as they are', async (_name, command) => {
+    const path = ringFile(ringOf([1, 2], 2))
+    const before = readFileSync(path, 'utf8')
+    writeFileSync(`${path}.lock`, 'left by a killed command', { mode: 0o600 })
+
+    await expect(command(path)).rejects.toMatchObject({ message: locked(path) })
+
+    expect(readFileSync(path, 'utf8')).toBe(before)
+    expect(readFileSync(`${path}.lock`, 'utf8')).toBe('left by a killed command')
+    expect(readdirSync(dir).sort()).toEqual(['key.json', 'key.json.lock'])
+  })
+
+  it('is released by every refusal and failure, so that the next command runs', async () => {
+    const path = ringFile(ringOf([1, 2], 2))
+    const nothing = (): Promise<number> => Promise.resolve(0)
+
+    await expect(retire(path, 2, nothing, lines().io)).rejects.toThrow('cannot be retired')
+    await expect(retire(path, 9, nothing, lines().io)).rejects.toThrow('has no master key version 9')
+    await expect(retire(path, 1, () => Promise.reject(new Error('database is down')), lines().io)).rejects.toThrow(
+      'database is down'
+    )
+    chmodSync(path, 0o640)
+    await expect(addVersion(path, lines().io)).rejects.toThrow('chmod 600')
+    chmodSync(path, 0o600)
+
+    expect(readdirSync(dir)).toEqual(['key.json'])
+    await addVersion(path, lines().io)
+    expect(readMasterKeyRing(path).current).toBe(3)
+  })
+})

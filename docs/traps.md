@@ -59,6 +59,10 @@ from here, through its migrator and app roles. The runner refuses any role that 
 message, including a driver's. Semgrep rule `qpanel-no-log-database-secret` fails the build on a `console.*` or `log.*` call that
 names one.
 
+⚠️ **Whatever rewrites the master key file reads it and renames over it inside `withFileLock`** (`src/masterKeyFile.mts`), with
+every wait in between, the database count of `retire` included. A read outside the lock writes over a key added since, and its
+secrets cannot be opened. A lock already there is never removed by the code.
+
 ⚠️ **No `pgcrypto`, no other extension.** Secrets are encrypted in the application (ADR-007), and the database never sees a key.
 `citext` is the one extension, installed by `bootstrap.sql` into the `qpanel` schema, and the migrations write the type as
 `qpanel.citext`. Semgrep rule `qpanel-no-server-side-crypto` fails the build on `pgcrypto` and on

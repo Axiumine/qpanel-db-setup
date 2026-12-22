@@ -80,3 +80,33 @@ export async function replaceFile(path: string, text: string, ops: FileOps = nod
     throw error
   }
 }
+
+/**
+ * Runs `change` with the lock of the master key file at `path` held: `<path>.lock`, empty, mode 0600, created exclusively.
+ * `add-version` and `retire` both read the ring and later replace the file. Without the lock one of them can write over what
+ * the other wrote, and a key that is gone takes every secret wrapped under it with it.
+ *
+ * The lock is removed on every way out of `change`. One that is already there is refused and never removed here: it belongs
+ * to a command that is running, or to one that was killed, and only the operator can tell which.
+ */
+export async function withFileLock<T>(path: string, change: () => Promise<T>, ops: FileOps = nodeFileOps): Promise<T> {
+  const lock = `${path}.lock`
+  let handle: FileHandleLike
+  try {
+    handle = await ops.open(lock, 'wx', MASTER_KEY_FILE_MODE)
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+    throw new Error(
+      `The lock file ${lock} exists: another master-key add-version or retire is changing ${path}, or one was killed before it ` +
+        'removed the lock. Delete the lock file only when no master-key command is running on this master key file, then run ' +
+        'the command again. The master key file is unchanged.',
+      { cause: error }
+    )
+  }
+  try {
+    await handle.close()
+    return await change()
+  } finally {
+    await ops.unlink(lock)
+  }
+}
