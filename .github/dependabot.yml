@@ -3,7 +3,7 @@
 # ⚠️ READ THIS BEFORE MERGING ANY DEPENDABOT PULL REQUEST.
 # The `gates` check runs on the pull request: semgrep, trivy, lint:check, typecheck and the tests with 100% coverage
 # (.github/workflows/gates.yml). Mutation testing and Qodana run on a `v*` tag only, and no git hook runs a test
-# (owner, 2026-12-22). The owner approves every Dependabot pull request by hand.
+# (owner, 2026-12-22). The owner merges every Dependabot pull request by hand; its CI needs no approval (parent ADR-073).
 #
 # ⚠️ Dependabot runs on the owner's self-hosted runners, by organisation setting. No npm token lives
 # on GitHub, ever. @axiumine/qpanel-common is public and `ignore`d below all the same: its range
