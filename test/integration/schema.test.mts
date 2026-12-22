@@ -733,6 +733,136 @@ describe('subdomain and service', () => {
   })
 })
 
+describe('the address, version and repository of a service', () => {
+  beforeEach(async () => {
+    const domainId = await domain(await registrar(), await client())
+    await accepted(sql`INSERT INTO qpanel.service (id_subdomain, name) VALUES (${await subdomain(domainId)}, 'web')`)
+  })
+
+  const set = (column: 'url' | 'version' | 'repository_url', value: string | null) =>
+    sql`UPDATE qpanel.service SET ${sql.ref(column)} = ${value}`
+  const stored = async (column: 'url' | 'version' | 'repository_url'): Promise<string | null> =>
+    (await one(sql<{ value: string | null }>`SELECT ${sql.ref(column)} AS value FROM qpanel.service`)).value
+  /** An address of exactly `length` characters. */
+  const long = (length: number): string => 'https://h.example/'.padEnd(length, 'a')
+
+  const WEB = [
+    'https://app.example.lan',
+    'http://192.0.2.201:8080/admin?next=a@b#top',
+    'HTTPS://APP.EXAMPLE',
+    'https://[2001:db8::1]:8443',
+    'http://h?q',
+    'http://h#part',
+    String.raw`https://h.example/a\b`,
+    'https://h.example/città'
+  ]
+  const NOT_AN_ADDRESS = [
+    '',
+    'app.example.lan',
+    'https://',
+    'https:///path',
+    'ftp://files.example.lan',
+    'file:///etc/passwd',
+    'javascript:alert(1)',
+    'https://root@app.example.lan',
+    'https://root:hunter2@app.example.lan/',
+    'https://:hunter2@app.example.lan',
+    String.raw`https://app.example.lan\@other.example`,
+    String.raw`https://app\example`,
+    ' https://app.example.lan',
+    'https://app.example.lan ',
+    'https://app.example.lan/a b',
+    'https://app.example.lan/a\tb',
+    'https://app.example.lan/\n',
+    'https://app\u007f.example.lan'
+  ]
+
+  it('has none of the three until they are set, and takes NULL back', async () => {
+    for (const column of ['url', 'version', 'repository_url'] as const) {
+      expect(await stored(column)).toBeNull()
+      await accepted(set(column, 'https://app.example.lan'))
+      await accepted(set(column, null))
+      expect(await stored(column)).toBeNull()
+    }
+  })
+
+  it.each(WEB)('takes the url and the repository %j', async (address) => {
+    await accepted(set('url', address))
+    await accepted(set('repository_url', address))
+  })
+
+  it.each(NOT_AN_ADDRESS)('refuses the url and the repository %j', async (address) => {
+    await rejected(set('url', address), '23514', 'service_url')
+    await rejected(set('repository_url', address), '23514', 'service_repository_url')
+  })
+
+  it.each([
+    'ssh://git.example.lan/team/app.git',
+    'SSH://git@git.example.lan:2222/team/app.git',
+    'ssh://git@[2001:db8::1]/app',
+    'ssh://git.example.lan',
+    'git@git.example.lan:team/app.git',
+    'git@git_host-1:app',
+    'git@192.0.2.201:/srv/git/app.git',
+    'git@[2001:db8::A]:app.git'
+  ])('takes the repository %j, which is no url of the service', async (repository) => {
+    await accepted(set('repository_url', repository))
+    await rejected(set('url', repository), '23514', 'service_url')
+  })
+
+  it.each([
+    'ssh://git:hunter2@git.example.lan/app.git',
+    'ssh://:hunter2@git.example.lan/app.git',
+    'ssh://@git.example.lan/app.git',
+    'ssh://a@b@git.example.lan/app.git',
+    'ssh://',
+    String.raw`ssh://git\x@git.example.lan/app`,
+    String.raw`ssh://git.example.lan\app`,
+    'ssh://git.example.lan/a b',
+    'git://git.example.lan/app.git',
+    'GIT@git.example.lan:app.git',
+    'root@git.example.lan:app.git',
+    'git:hunter2@git.example.lan:app.git',
+    'git@git.example.lan',
+    'git@git.example.lan:',
+    'git@git.example.lan/app.git',
+    'git@:app.git',
+    'git@[git.example.lan]:app.git',
+    'git@git.example.lan:a b',
+    'git@git.example.lan:app\n'
+  ])('refuses the repository %j', async (repository) => {
+    await rejected(set('repository_url', repository), '23514', 'service_repository_url')
+  })
+
+  it('takes an address of 2048 characters, not one of 2049', async () => {
+    for (const column of ['url', 'repository_url'] as const) {
+      await accepted(set(column, long(2048)))
+      await rejected(set(column, long(2049)), '23514', `service_${column}`)
+    }
+    await rejected(set('repository_url', 'git@h:'.padEnd(2049, 'a')), '23514', 'service_repository_url')
+  })
+
+  it.each(['1', '2.4.1-rc.1+build 7', 'bookworm', 'Ünïcode 版', '  '])('takes the version %j', async (version) => {
+    await accepted(set('version', version))
+  })
+
+  it.each(['', '1.0\n', '1\t0', '1\u007f'])('refuses the version %j', async (version) => {
+    await rejected(set('version', version), '23514', 'service_version')
+  })
+
+  it('takes a version of 100 characters, not one of 101, counted as characters and not as bytes', async () => {
+    await accepted(set('version', '版'.repeat(100)))
+    await rejected(set('version', 'v'.repeat(101)), '23514', 'service_version')
+  })
+
+  it('lets the app role write the three', async () => {
+    await accepted(
+      sql`UPDATE qpanel.service SET url = 'https://app.example.lan', version = '1.0', repository_url = 'git@h:app'`,
+      app
+    )
+  })
+})
+
 describe('server, and where a service runs', () => {
   /** A subdomain to put services under. */
   const placed = async (): Promise<string> => subdomain(await domain(await registrar(), await client()))

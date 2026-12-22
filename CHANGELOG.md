@@ -10,6 +10,19 @@ A new migration is a change to every service that installs the package: it reach
 
 ## [Unreleased]
 
+## [0.12.0] - 2026-12-22
+
+### Added
+
+- Migration `service-url-version-repository`: `service` gains three optional columns. `url` is an `http` or `https` address
+  with no user name or password, `version` is 1 to 100 characters with no control character, and `repository_url` is an
+  `http`, `https` or `ssh` address (a user name is allowed for `ssh`, a password never) or `git@host:path`. An address has at
+  most 2048 characters. Reverting it drops the three columns and what they hold.
+
+### Changed
+
+- Repo plumbing, **ships no change to the installed package's behaviour**: the CodeQL actions of the workflows are on 4.39.7.
+
 ## [0.11.0] - 2026-12-21
 
 Needs `@axiumine/qpanel-common` `^0.17.3`.

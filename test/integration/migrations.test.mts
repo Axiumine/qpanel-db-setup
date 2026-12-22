@@ -409,6 +409,33 @@ describe('the migrations, one at a time, against a real PostgreSQL', () => {
     await succeeds(migrator.migrateToLatest())
   })
 
+  it('service-url-version-repository leaves the services that exist, blank going up and whole going back', async () => {
+    const before = '20261221000500-create-domain-reminder'
+    await succeeds(migrator.migrateTo(before))
+    await sql`
+      WITH seller AS (INSERT INTO qpanel.registrar (name) VALUES ('fields') RETURNING id),
+           buyer AS (INSERT INTO qpanel.client (legal_name) VALUES ('fields') RETURNING id),
+           zone AS (INSERT INTO qpanel.domain (name, id_registrar, id_client, expires_on, price_cents)
+                    SELECT 'fields.example.com', seller.id, buyer.id, '2027-01-31', 0 FROM seller, buyer RETURNING id),
+           host AS (INSERT INTO qpanel.subdomain (id_domain, label) SELECT id, 'www' FROM zone RETURNING id)
+      INSERT INTO qpanel.service (id_subdomain, name) SELECT id, 'web' FROM host
+    `.execute(db)
+
+    await succeeds(migrator.migrateTo('20261222000000-service-url-version-repository'))
+    expect((await sql`SELECT name, url, version, repository_url FROM qpanel.service`.execute(db)).rows).toEqual([
+      { name: 'web', url: null, version: null, repository_url: null }
+    ])
+    await sql`UPDATE qpanel.service SET url = 'https://app.example.lan', version = '1.0', repository_url = 'git@h:app'`.execute(
+      db
+    )
+
+    await succeeds(migrator.migrateTo(before))
+    expect((await sql`SELECT name FROM qpanel.service`.execute(db)).rows).toEqual([{ name: 'web' }])
+
+    await revertAll(migrator)
+    await succeeds(migrator.migrateToLatest())
+  })
+
   it('records every applied migration in qpanel.kysely_migration, and nothing else is a bookkeeping table', async () => {
     const names = (await migrator.getMigrations()).map((migration) => migration.name)
     const { rows } = await sql<{ name: string }>`SELECT name FROM qpanel.kysely_migration ORDER BY name`.execute(db)
