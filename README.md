@@ -1,6 +1,7 @@
 # qpanel-db-setup
 
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/Axiumine/qpanel-db-setup/badge)](https://scorecard.dev/viewer/?uri=github.com/Axiumine/qpanel-db-setup)
+[![OpenSSF Best Practices of qPanel](https://www.bestpractices.dev/projects/17444/badge)](https://www.bestpractices.dev/projects/17444)
 
 qPanel's PostgreSQL schema and the runner that applies it, plus the commands that mint and rotate the master key and seed the
 cookie-signing key set. Published as the public npm package `@axiumine/qpanel-db-setup` (ADR-022, ADR-048), so that a
