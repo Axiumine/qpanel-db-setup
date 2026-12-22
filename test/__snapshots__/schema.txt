@@ -338,7 +338,7 @@ constraint service.service_payment_terms_days_range: CHECK (((payment_terms_days
 constraint service.service_pkey: PRIMARY KEY (id)
 constraint service.service_port_range: CHECK (((port >= 1) AND (port <= 65535)))
 constraint service.service_price_cents_not_negative: CHECK ((price_cents >= 0))
-constraint service.service_repository_url: CHECK (((char_length(repository_url) <= 2048) AND ((repository_url ~* '^https?://[^/?#@[:space:][:cntrl:]\\]+([/?#][^[:space:][:cntrl:]]*)?$'::text) OR (repository_url ~* '^ssh://([^/?#@:[:space:][:cntrl:]\\]+@)?[^/?#@[:space:][:cntrl:]\\]+([/?#][^[:space:][:cntrl:]]*)?$'::text) OR (repository_url ~ '^git@([A-Za-z0-9._-]+|\[[0-9A-Fa-f:.]+\]):[^[:space:][:cntrl:]]+$'::text))))
+constraint service.service_repository_url: CHECK (((char_length(repository_url) <= 2048) AND ((repository_url ~* '^https?://[^/?#@[:space:][:cntrl:]\\]+([/?#][^[:space:][:cntrl:]]*)?$'::text) OR (repository_url ~* '^ssh://([^/?#@:[:space:][:cntrl:]\\]+@)?[^/?#@[:space:][:cntrl:]\\]+([/?#][^[:space:][:cntrl:]]*)?$'::text) OR (repository_url ~ '^git@([A-Za-z0-9._-]+|\[[0-9A-Fa-f:.]+]):[^[:space:][:cntrl:]]+$'::text))))
 constraint service.service_url: CHECK (((char_length(url) <= 2048) AND (url ~* '^https?://[^/?#@[:space:][:cntrl:]\\]+([/?#][^[:space:][:cntrl:]]*)?$'::text)))
 constraint service.service_version: CHECK ((((char_length(version) >= 1) AND (char_length(version) <= 100)) AND (version !~ '[[:cntrl:]]'::text)))
 constraint service_credential.id_secret: FOREIGN KEY (id_secret) REFERENCES secret(id) ON DELETE RESTRICT
