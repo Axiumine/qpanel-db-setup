@@ -23,7 +23,7 @@ export async function up(db: Kysely<unknown>): Promise<void> {
         AND (
           repository_url ~* '^https?://[^/?#@[:space:][:cntrl:]\\\\]+([/?#][^[:space:][:cntrl:]]*)?$'
           OR repository_url ~* '^ssh://([^/?#@:[:space:][:cntrl:]\\\\]+@)?[^/?#@[:space:][:cntrl:]\\\\]+([/?#][^[:space:][:cntrl:]]*)?$'
-          OR repository_url ~ '^git@([A-Za-z0-9._-]+|\\[[0-9A-Fa-f:.]+\\]):[^[:space:][:cntrl:]]+$'
+          OR repository_url ~ '^git@([A-Za-z0-9._-]+|\\[[0-9A-Fa-f:.]+]):[^[:space:][:cntrl:]]+$'
         )
       );
   `.execute(db)
