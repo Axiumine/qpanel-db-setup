@@ -493,6 +493,33 @@ describe('the lock that add-version and retire hold on the master key file', () 
     expect(readdirSync(dir).sort()).toEqual(['key.json', 'key.json.lock'])
   })
 
+  // The other command runs whole while this one is about to take the lock: a ring read before that would write over it.
+  it.each([
+    ['add-version', (path: string, ops: FileOps) => addVersion(path, lines().io, ops), [1], [1, 2], ['1', '2', '3']],
+    [
+      'retire',
+      (path: string, ops: FileOps) => retire(path, 1, () => Promise.resolve(0), lines().io, ops),
+      [1, 2],
+      [1, 2, 3],
+      ['2', '3']
+    ]
+  ])('%s reads the ring under its lock, not before', async (_name, command, held, changed, left) => {
+    const path = ringFile(ringOf(held, held.length))
+    const ops: FileOps = {
+      ...nodeFileOps,
+      open: (file, flags, fileMode) => {
+        if (file === `${path}.lock`) ringFile(ringOf(changed, changed.length))
+        return nodeFileOps.open(file, flags, fileMode)
+      }
+    }
+
+    await command(path, ops)
+
+    const { keys } = describeFile(path)
+    expect(Object.keys(keys)).toEqual(left)
+    expect(keys[String(changed.length)]).toBe(keyOf(changed.length))
+  })
+
   it('is released by every refusal and failure, so that the next command runs', async () => {
     const path = ringFile(ringOf([1, 2], 2))
     const nothing = (): Promise<number> => Promise.resolve(0)
