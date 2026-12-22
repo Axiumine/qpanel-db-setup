@@ -10,7 +10,14 @@ A new migration is a change to every service that installs the package: it reach
 
 ## [Unreleased]
 
+## [0.12.1] - 2026-12-22
+
+The first published 0.12: everything under 0.12.0 below is in it. The only change since is a test, and ships no change to
+`dist/`: the refusal of a lock that is already there is now checked to carry its cause.
+
 ## [0.12.0] - 2026-12-22
+
+**Never published**: the release run failed the mutation gate on one mutant.
 
 Needs `@axiumine/qpanel-common` `^0.18.1`.
 
