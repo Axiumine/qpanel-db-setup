@@ -12,6 +12,8 @@ A new migration is a change to every service that installs the package: it reach
 
 ## [0.12.0] - 2026-12-22
 
+Needs `@axiumine/qpanel-common` `^0.18.1`.
+
 ### Added
 
 - Migration `service-url-version-repository`: `service` gains three optional columns. `url` is an `http` or `https` address
