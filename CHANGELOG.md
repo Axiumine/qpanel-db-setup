@@ -10,6 +10,16 @@ A new migration is a change to every service that installs the package: it reach
 
 ## [Unreleased]
 
+## [0.13.0] - 2026-12-22
+
+### Added
+
+- Migration `create-email-change`: the table `email_change` holds the pending change of the admin's email, which the services
+  kept in Redis until now, where whoever could write could invent one and move the admin's address. One row at most (the primary
+  key is the admin's id), so a new request replaces the older one. It holds the SHA-256 of the mailed token, never the token. A
+  service that takes `@axiumine/qpanel-common` `^0.19.0` needs it: run the migration before the service starts. Reverting it drops
+  the table, and with it a link that is still pending.
+
 ## [0.12.1] - 2026-12-22
 
 The first published 0.12: everything under 0.12.0 below is in it. The only change since is a test, and ships no change to
