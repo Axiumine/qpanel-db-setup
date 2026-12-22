@@ -21,7 +21,8 @@ A new migration is a change to every service that installs the package: it reach
 
 ### Changed
 
-- Repo plumbing, **ships no change to the installed package's behaviour**: the CodeQL actions of the workflows are on 4.39.7.
+- Repo plumbing, **ships no change to the installed package's behaviour**: the CodeQL actions of the workflows are on 4.39.7; the git hooks
+  run no test, CI runs the tests with coverage on a pull request and on `main`, and mutation testing on a `v*` tag only.
 
 ### Fixed
 

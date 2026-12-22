@@ -369,14 +369,15 @@ database. `test/integration/package.test.mts` runs `npm pack` (which builds `dis
 runs the installed bin's `migrate status|up|down` against `qpanel_test`, then compares the schema it left with the committed snapshot; it
 needs `npm`, `yarn` and `tar` on the PATH. The Keygrip tests (`test/integration/keygrip.test.mts`) also need the Redis variables of the workspace's shared env
 layer, as `qpanel_dev`: `test/support/redis.mts` refuses any other user, works under `qpanel_dev:test:<run id>:` and deletes only
-the keys it saw (the ACL has no `SCAN`). `yarn test:mutation` (Stryker, break at 100) is run by `pre-push` and CI, never by hand.
+the keys it saw (the ACL has no `SCAN`). `yarn test:mutation` (Stryker, break at 100) is run by CI on a `v*` tag only, never by hand.
 
-The same gates run in the git hooks (`.githooks/`, armed by `yarn install`) and in `.github/workflows/gates.yml`, which also
-proves `sql/bootstrap.sql` and `redis/bootstrap-acl.sh` against PostgreSQL 18.7 and a Redis cluster. Qodana runs once per release in CI
-(parent ADR-057); there is no local Qodana gate.
+The git hooks (`.githooks/`, armed by `yarn install`) run no test (owner, 2026-12-22): `pre-commit` runs the secret guard and
+lint, `pre-push` semgrep, trivy, lint and typecheck. `.github/workflows/gates.yml` runs those again, the tests with 100%
+coverage on a pull request and on `main`, and proves `sql/bootstrap.sql` and `redis/bootstrap-acl.sh` against PostgreSQL 18.7
+and a Redis cluster. A `v*` tag adds the mutation score of 100 and Qodana (parent ADR-057); there is no local Qodana gate.
 
 A documentation-only change (a root `*.md` or a `docs/**/*.md`, added or edited) skips the slow gates: `pre-push` and CI run semgrep,
-trivy and lint only (workspace ADR-032, `.githooks/docs-only.sh`). Anything else runs every gate. ⚠️ Do not **add** a root `README*` or
+trivy and lint only (workspace ADR-032, `.githooks/docs-only.sh`). Anything else runs every gate of its stage. ⚠️ Do not **add** a root `README*` or
 `LICENSE*` file as a documentation-only change: npm packs it, and the package test fails at the next code change.
 
 ## Security
