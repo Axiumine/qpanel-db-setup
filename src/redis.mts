@@ -1,10 +1,10 @@
-import type { KeygripReadStore, KeygripWriteStore } from '@axiumine/qpanel-common/session/keygrip'
+import type { KeygripCasStore } from '@axiumine/qpanel-common/session/keygrip'
 import { createCluster } from 'redis'
 
 import { requireVariable } from './env.mts'
 
-/** What the Keygrip commands need of Redis: the two commands the record is read and written with, and a way to let go. */
-export interface RedisConnection extends KeygripReadStore, KeygripWriteStore {
+/** What the Keygrip commands need of Redis: the commands the record is read and changed with, and a way to let go. */
+export interface RedisConnection extends KeygripCasStore {
   close(): Promise<void>
 }
 

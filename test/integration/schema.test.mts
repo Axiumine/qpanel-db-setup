@@ -1170,7 +1170,10 @@ describe('SSH access to a server', () => {
       ['a key then a password', 'publickey,password'],
       ['a password then a key', 'password,publickey'],
       ['a one-time code after two keys', 'publickey,publickey,keyboard-interactive'],
-      ['four steps', 'publickey,publickey,publickey,password']
+      ['four steps', 'publickey,publickey,publickey,password'],
+      ['GSSAPI', 'gssapi-with-mic'],
+      ['the host key of the client', 'hostbased'],
+      ['the five methods, four at a time', 'gssapi-with-mic,hostbased,password,keyboard-interactive']
     ])('takes %s as the methods of a way', async (_label, methods) => {
       await sshLogin(await aUser(), 0, methods)
     })
@@ -1178,7 +1181,9 @@ describe('SSH access to a server', () => {
     it.each([
       ['nothing', ''],
       ['five steps', 'publickey,publickey,publickey,publickey,password'],
-      ['an unknown method', 'hostbased'],
+      ['an unknown method', 'gssapi-keyex'],
+      ['GSSAPI without its suffix', 'gssapi'],
+      ['a method misspelled', 'host-based'],
       ['an unknown second step', 'password,none'],
       ['an empty step', 'publickey,'],
       ['a leading separator', ',password'],
@@ -1343,6 +1348,271 @@ describe('SSH access to a server', () => {
     )
   })
 
+  const sshIdentity = (
+    label = 'shared',
+    kind = 'key',
+    secrets: { privateKey?: string; passphrase?: string; pin?: string } = {}
+  ): Promise<string> =>
+    id(sql`
+      INSERT INTO qpanel.ssh_identity (kind, label, id_private_key_secret, id_passphrase_secret, id_pin_secret)
+      VALUES (${kind}::qpanel.ssh_key_kind, ${label}, ${secrets.privateKey ?? null}, ${secrets.passphrase ?? null},
+              ${secrets.pin ?? null}) RETURNING id
+    `)
+
+  const link = (userId: string, identityId: string) =>
+    sql`INSERT INTO qpanel.ssh_user_identity (id_ssh_user, id_ssh_identity) VALUES (${userId}, ${identityId})`
+
+  describe('ssh_address', () => {
+    /** A server with SSH access, which an address hangs off. */
+    const aReachable = async (name = 'web1'): Promise<string> => {
+      const serverId = await aServer(name)
+      await accepted(access(serverId))
+      return serverId
+    }
+    const address = (serverId: string, position: number, label = `address ${position}`, host = 'db1', port = 22) =>
+      sql`
+        INSERT INTO qpanel.ssh_address (id_server, position, label, host, port)
+        VALUES (${serverId}, ${position}, ${label}, ${host}, ${port})
+      `
+
+    it('needs a server with SSH access, a place, a label and a host, on port 22 unless said', async () => {
+      const serverId = await aReachable()
+
+      await rejected(address(await aServer('without access'), 0), '23503', 'id_server')
+      await rejected(sql`INSERT INTO qpanel.ssh_address (position, label, host) VALUES (0, 'a', 'db1')`, '23502')
+      await rejected(sql`INSERT INTO qpanel.ssh_address (id_server, label, host) VALUES (${serverId}, 'a', 'db1')`, '23502')
+      await rejected(sql`INSERT INTO qpanel.ssh_address (id_server, position, host) VALUES (${serverId}, 0, 'db1')`, '23502')
+      await rejected(sql`INSERT INTO qpanel.ssh_address (id_server, position, label) VALUES (${serverId}, 0, 'a')`, '23502')
+      await accepted(sql`INSERT INTO qpanel.ssh_address (id_server, position, label, host) VALUES (${serverId}, 0, 'a', 'db1')`)
+
+      expect(await one(sql<{ port: number }>`SELECT port FROM qpanel.ssh_address`)).toEqual({ port: 22 })
+      await rejected(sql`UPDATE qpanel.ssh_address SET port = NULL`, '23502')
+    })
+
+    it.each([
+      ['a name', 'db-1.example.lan'],
+      ['an IPv4 address', '192.0.2.201'],
+      ['an IPv6 address', '2001:db8::1'],
+      ['the loopback IPv6 address', '::1'],
+      ['the longest one', 'a'.repeat(253)]
+    ])('takes %s as the host', async (_label, host) => {
+      await accepted(address(await aReachable(), 0, 'a', host))
+    })
+
+    it.each([
+      ['empty', ''],
+      ['one too long', 'a'.repeat(254)],
+      ['starting with a hyphen', '-oproxycommand'],
+      ['with a space', 'a b'],
+      ['with a user', 'root@db1'],
+      ['in capitals', 'DB1'],
+      ['in brackets', '[::1]'],
+      ['of two lines', 'db1\nport 1']
+    ])('refuses a host that is %s', async (_label, host) => {
+      await rejected(address(await aReachable(), 0, 'a', host), '23514', 'ssh_address_host')
+    })
+
+    it('takes a port from 1 to 65535 and a place from 0 to 7, which is eight addresses at most', async () => {
+      const serverId = await aReachable()
+
+      for (let position = 0; position <= 7; position++) await accepted(address(serverId, position))
+      for (const position of [-1, 8]) await rejected(address(serverId, position), '23514', 'ssh_address_position_range')
+      await accepted(sql`UPDATE qpanel.ssh_address SET port = 1 WHERE position = 0`)
+      await accepted(sql`UPDATE qpanel.ssh_address SET port = 65535 WHERE position = 0`)
+      for (const port of [0, 65_536]) {
+        await rejected(sql`UPDATE qpanel.ssh_address SET port = ${port}`, '23514', 'ssh_address_port_range')
+      }
+    })
+
+    it('has a label and a place that are unique on its server, and two addresses change places in one transaction', async () => {
+      const [first, second] = [await aReachable('a'), await aReachable('b')]
+      await accepted(address(first, 0, 'lan'))
+      await accepted(address(first, 1, 'vpn'))
+      await accepted(address(second, 0, 'lan'))
+
+      await rejected(address(first, 0, 'other'), '23505', 'ssh_address_id_server_position_unique')
+      await rejected(address(first, 2, 'lan'), '23505', 'ssh_address_id_server_label_unique')
+      await accepted(address(first, 2, 'LAN'))
+      await db.transaction().execute(async (trx) => {
+        await accepted(sql`UPDATE qpanel.ssh_address SET position = 1 WHERE id_server = ${first} AND label = 'lan'`, trx)
+        await accepted(sql`UPDATE qpanel.ssh_address SET position = 0 WHERE id_server = ${first} AND label = 'vpn'`, trx)
+      })
+
+      const { rows } = await sql<{ label: string }>`
+        SELECT label FROM qpanel.ssh_address WHERE id_server = ${first} ORDER BY position
+      `.execute(db)
+      expect(rows.map((row) => row.label)).toEqual(['vpn', 'lan', 'LAN'])
+    })
+
+    it('goes with the SSH access of its server, and with the server', async () => {
+      const [first, second] = [await aReachable('a'), await aReachable('b')]
+      await accepted(address(first, 0))
+      await accepted(address(second, 0))
+
+      await accepted(sql`DELETE FROM qpanel.ssh_access WHERE id_server = ${first}`)
+      expect(await count('ssh_address')).toBe(1)
+      await accepted(sql`DELETE FROM qpanel.server WHERE id = ${second}`)
+      expect(await count('ssh_address')).toBe(0)
+    })
+  })
+
+  describe('ssh_host_key', () => {
+    const hostKey = (serverId: string, publicKey: string) =>
+      sql`INSERT INTO qpanel.ssh_host_key (id_server, public_key) VALUES (${serverId}, ${publicKey})`
+    const ed25519 = 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl'
+
+    it.each([
+      ['an Ed25519 key', ed25519],
+      ['an RSA key', 'ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQ+/=='],
+      ['an ECDSA key', 'ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTY='],
+      ['a security key', 'sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5'],
+      ['the longest one', `ssh-rsa ${'A'.repeat(2048 - 'ssh-rsa '.length)}`]
+    ])('takes %s', async (_label, publicKey) => {
+      await accepted(hostKey(await aServer(), publicKey))
+    })
+
+    it.each([
+      ['empty', ''],
+      ['with a comment', `${ed25519} root@web1`],
+      ['with a type and no key', 'ssh-ed25519'],
+      ['with a key and no type', 'AAAAC3NzaC1lZDI1NTE5'],
+      ['with a space after the key', `${ed25519} `],
+      ['with a space before the type', ` ${ed25519}`],
+      ['of two lines', `${ed25519}\n${ed25519}`],
+      ['with a newline at its end', `${ed25519}\n`],
+      ['with a marker', `@cert-authority ${ed25519}`],
+      ['not base64', 'ssh-ed25519 AAAA!'],
+      ['one too long', `ssh-rsa ${'A'.repeat(2049 - 'ssh-rsa '.length)}`]
+    ])('refuses a key that is %s', async (_label, publicKey) => {
+      await rejected(hostKey(await aServer(), publicKey), '23514', 'ssh_host_key_public_key')
+    })
+
+    it('needs a server that exists and a key, the same key once on a server', async () => {
+      const [first, second] = [await aServer('a'), await aServer('b')]
+
+      await rejected(sql`INSERT INTO qpanel.ssh_host_key (public_key) VALUES (${ed25519})`, '23502')
+      await rejected(sql`INSERT INTO qpanel.ssh_host_key (id_server) VALUES (${first})`, '23502')
+      await rejected(hostKey(await sshUser(first), ed25519), '23503', 'id_server')
+      await accepted(hostKey(first, ed25519))
+      await accepted(hostKey(first, 'ssh-rsa AAAAB3NzaC1yc2E='))
+      await accepted(hostKey(second, ed25519))
+      await rejected(hostKey(first, ed25519), '23505', 'ssh_host_key_id_server_public_key_unique')
+
+      await accepted(sql`DELETE FROM qpanel.server WHERE id = ${first}`)
+      expect(await count('ssh_host_key')).toBe(1)
+    })
+  })
+
+  describe('ssh_identity', () => {
+    it('has a label that is unique among all identities, and needs a kind and a label', async () => {
+      await sshIdentity('ops')
+
+      await rejected(sql`INSERT INTO qpanel.ssh_identity (label) VALUES ('a')`, '23502')
+      await rejected(sql`INSERT INTO qpanel.ssh_identity (kind) VALUES ('key')`, '23502')
+      await rejected(
+        sql`INSERT INTO qpanel.ssh_identity (kind, label) VALUES ('key', 'ops')`,
+        '23505',
+        'ssh_identity_label_unique'
+      )
+      await rejected(sql`INSERT INTO qpanel.ssh_identity (kind, label) VALUES ('token', 'a')`, '22P02')
+      await accepted(sql`INSERT INTO qpanel.ssh_identity (kind, label) VALUES ('key', 'OPS')`)
+    })
+
+    it('keeps a certificate to a certified key and a PIN to a security key', async () => {
+      const certified = await sshIdentity('certified', 'certificate')
+      const securityKey = await sshIdentity('security', 'security_key')
+      const plain = await sshIdentity('plain')
+      const pin = await secret()
+
+      await accepted(sql`UPDATE qpanel.ssh_identity SET certificate = 'cert' WHERE id = ${certified}`)
+      await accepted(sql`UPDATE qpanel.ssh_identity SET id_pin_secret = ${pin} WHERE id = ${securityKey}`)
+      for (const other of [securityKey, plain]) {
+        await rejected(
+          sql`UPDATE qpanel.ssh_identity SET certificate = 'cert' WHERE id = ${other}`,
+          '23514',
+          'ssh_identity_certificate_needs_kind'
+        )
+      }
+      for (const other of [certified, plain]) {
+        await rejected(
+          sql`UPDATE qpanel.ssh_identity SET id_pin_secret = ${await secret()} WHERE id = ${other}`,
+          '23514',
+          'ssh_identity_pin_needs_kind'
+        )
+      }
+    })
+
+    it.each([['privateKey'], ['passphrase'], ['pin']] as const)(
+      'deletes the secret of its %s when it is deleted',
+      async (column) => {
+        const identityId = await sshIdentity('a', 'security_key', { [column]: await secret() })
+        const kept = await secret()
+
+        await accepted(sql`DELETE FROM qpanel.ssh_identity WHERE id = ${identityId}`)
+
+        expect(await count('secret')).toBe(1)
+        expect(await count('secret', sql`id = ${kept}`)).toBe(1)
+      }
+    )
+
+    it.each([['id_private_key_secret'], ['id_passphrase_secret'], ['id_pin_secret']])(
+      'keeps the secret %s names, which no second identity can name',
+      async (column) => {
+        const secretId = await secret()
+        const [first, second] = [await sshIdentity('a', 'security_key'), await sshIdentity('b', 'security_key')]
+        const point = (identity: string) =>
+          sql`UPDATE qpanel.ssh_identity SET ${sql.ref(column)} = ${secretId} WHERE id = ${identity}`
+        await accepted(point(first))
+
+        await rejected(point(second), '23505', `ssh_identity_${column}_unique`)
+        await rejected(sql`DELETE FROM qpanel.secret WHERE id = ${secretId}`, '23001', column)
+        await rejected(sql`UPDATE qpanel.ssh_identity SET ${sql.ref(column)} = uuidv7() WHERE id = ${second}`, '23503', column)
+      }
+    )
+  })
+
+  describe('ssh_user_identity', () => {
+    it('links a user and an identity that exist, once', async () => {
+      const userId = await sshUser(await aServer())
+      const identityId = await sshIdentity()
+
+      await rejected(sql`INSERT INTO qpanel.ssh_user_identity (id_ssh_user) VALUES (${userId})`, '23502')
+      await rejected(sql`INSERT INTO qpanel.ssh_user_identity (id_ssh_identity) VALUES (${identityId})`, '23502')
+      await rejected(link(identityId, identityId), '23503', 'id_ssh_user')
+      await rejected(link(userId, userId), '23503', 'id_ssh_identity')
+      await accepted(link(userId, identityId))
+      await rejected(link(userId, identityId), '23505', 'ssh_user_identity_pkey')
+    })
+
+    it('shares one identity among users, who cannot lose it while they use it', async () => {
+      const serverId = await aServer()
+      const [ada, bob] = [await sshUser(serverId, 'ada'), await sshUser(serverId, 'bob')]
+      const identityId = await sshIdentity()
+      await accepted(link(ada, identityId))
+      await accepted(link(bob, identityId))
+
+      await rejected(sql`DELETE FROM qpanel.ssh_identity WHERE id = ${identityId}`, '23001', 'id_ssh_identity')
+    })
+
+    it('goes with its user and with the server of its user, and leaves the identity', async () => {
+      const serverId = await aServer()
+      const [ada, bob] = [await sshUser(serverId, 'ada'), await sshUser(serverId, 'bob')]
+      const identityId = await sshIdentity('a', 'key', { privateKey: await secret() })
+      await accepted(link(ada, identityId))
+      await accepted(link(bob, identityId))
+
+      await accepted(sql`DELETE FROM qpanel.ssh_user WHERE id = ${ada}`)
+      expect(await count('ssh_user_identity')).toBe(1)
+      await accepted(sql`DELETE FROM qpanel.server WHERE id = ${serverId}`)
+
+      expect(await count('ssh_user_identity')).toBe(0)
+      expect(await count('ssh_identity')).toBe(1)
+      expect(await count('secret')).toBe(1)
+      await accepted(sql`DELETE FROM qpanel.ssh_identity WHERE id = ${identityId}`)
+      expect(await count('secret')).toBe(0)
+    })
+  })
+
   it('is read and written by the app role', async () => {
     const serverId = await aServer()
     await accepted(sql`INSERT INTO qpanel.ssh_user (id_server, username) VALUES (${serverId}, 'a')`, app)
@@ -1355,6 +1625,21 @@ describe('SSH access to a server', () => {
     await accepted(sql`INSERT INTO qpanel.ssh_key (id_ssh_user, kind, label) SELECT id, 'key', 'a' FROM qpanel.ssh_user`, app)
     await accepted(sql`INSERT INTO qpanel.ssh_access (id_server, host) VALUES (${serverId}, 'web1')`, app)
     await accepted(sql`UPDATE qpanel.ssh_access SET port = 23`, app)
+    await accepted(
+      sql`INSERT INTO qpanel.ssh_address (id_server, position, label, host) VALUES (${serverId}, 0, 'a', 'web1')`,
+      app
+    )
+    await accepted(sql`UPDATE qpanel.ssh_address SET port = 23`, app)
+    await accepted(sql`INSERT INTO qpanel.ssh_host_key (id_server, public_key) VALUES (${serverId}, 'ssh-ed25519 AAAA')`, app)
+    await accepted(sql`INSERT INTO qpanel.ssh_identity (kind, label) VALUES ('key', 'a')`, app)
+    await accepted(
+      sql`INSERT INTO qpanel.ssh_user_identity (id_ssh_user, id_ssh_identity)
+          SELECT u.id, i.id FROM qpanel.ssh_user u, qpanel.ssh_identity i`,
+      app
+    )
+    await accepted(sql`DELETE FROM qpanel.ssh_user_identity`, app)
+    await accepted(sql`UPDATE qpanel.ssh_identity SET location = 'x'`, app)
+    await accepted(sql`DELETE FROM qpanel.ssh_identity`, app)
     await accepted(sql`DELETE FROM qpanel.server WHERE id = ${serverId}`, app)
 
     expect(await count('ssh_user')).toBe(0)
@@ -1930,5 +2215,203 @@ describe('the audit of secret changes', () => {
       'secret_removed',
       'secret_removed'
     ])
+  })
+})
+
+describe('service_credential', () => {
+  const aService = async (name = 'web'): Promise<string> => {
+    const domainId = await domain(await registrar(`r ${name}`), await client(`c ${name}`), `${name}.example.com`)
+    return id(sql`INSERT INTO qpanel.service (id_subdomain, name) VALUES (${await subdomain(domainId)}, ${name}) RETURNING id`)
+  }
+  const credential = async (serviceId: string, label = 'panel', secretId?: string): Promise<string> =>
+    id(sql`
+      INSERT INTO qpanel.service_credential (id_service, kind, label, id_secret)
+      VALUES (${serviceId}, 'control_panel', ${label}, ${secretId ?? (await secret())}) RETURNING id
+    `)
+
+  it('needs a service that exists, a kind, a label and a secret', async () => {
+    const serviceId = await aService()
+    const secretId = await secret()
+    const insert = (columns: string[]) =>
+      sql`
+        INSERT INTO qpanel.service_credential (id_service, kind, label, id_secret)
+        VALUES (${columns.includes('service') ? serviceId : null}, ${columns.includes('kind') ? 'other' : null},
+                ${columns.includes('label') ? 'a' : null}, ${columns.includes('secret') ? secretId : null})
+      `
+    const all = ['service', 'kind', 'label', 'secret']
+
+    for (const missing of all) await rejected(insert(all.filter((column) => column !== missing)), '23502')
+    await rejected(
+      sql`INSERT INTO qpanel.service_credential (id_service, kind, label, id_secret) VALUES (${secretId}, 'other', 'a', ${secretId})`,
+      '23503',
+      'id_service'
+    )
+    await accepted(insert(all))
+    expect(await one(sql<{ url: string | null }>`SELECT url, username, notes FROM qpanel.service_credential`)).toEqual({
+      url: null,
+      username: null,
+      notes: null
+    })
+  })
+
+  it.each(['control_panel', 'sftp', 'ftp', 'api_key', 'other'])('takes the kind %s', async (kind) => {
+    await credential(await aService())
+
+    await accepted(sql`UPDATE qpanel.service_credential SET kind = ${kind}`)
+  })
+
+  it('takes no other kind', async () => {
+    await credential(await aService())
+
+    await rejected(sql`UPDATE qpanel.service_credential SET kind = 'ssh'`, '22P02')
+  })
+
+  it.each([
+    'https://panel.example.lan',
+    'http://192.0.2.201:8080/admin?next=a@b#top',
+    'HTTPS://PANEL.EXAMPLE',
+    'sftp://files.example.lan:22/srv/www',
+    'ftp://[2001:db8::1]:21',
+    'ftps://files.example.lan/a b'
+  ])('takes the url %s', async (url) => {
+    await credential(await aService())
+
+    await accepted(sql`UPDATE qpanel.service_credential SET url = ${url}`)
+  })
+
+  it.each([
+    '',
+    'panel.example.lan',
+    'https://',
+    'https:///path',
+    'ssh://host',
+    'file:///etc/passwd',
+    'javascript:alert(1)',
+    'https://root@panel.example.lan',
+    'https://root:hunter2@panel.example.lan/',
+    'sftp://:hunter2@files.example.lan',
+    ' https://panel.example.lan'
+  ])('refuses the url %j', async (url) => {
+    await credential(await aService())
+
+    await rejected(sql`UPDATE qpanel.service_credential SET url = ${url}`, '23514', 'service_credential_url')
+  })
+
+  it('has a label that is unique for its service, and another service may use it', async () => {
+    const [first, second] = [await aService('a'), await aService('b')]
+    await credential(first, 'panel')
+
+    await rejected(
+      sql`INSERT INTO qpanel.service_credential (id_service, kind, label, id_secret) VALUES (${first}, 'ftp', 'panel', ${await secret()})`,
+      '23505',
+      'service_credential_id_service_label_unique'
+    )
+    await credential(second, 'panel')
+  })
+
+  it('keeps its secret, which no second credential can name', async () => {
+    const serviceId = await aService()
+    const secretId = await secret()
+    await credential(serviceId, 'a', secretId)
+
+    await rejected(
+      sql`INSERT INTO qpanel.service_credential (id_service, kind, label, id_secret) VALUES (${serviceId}, 'ftp', 'b', ${secretId})`,
+      '23505',
+      'service_credential_id_secret_unique'
+    )
+    await rejected(sql`DELETE FROM qpanel.secret WHERE id = ${secretId}`, '23001', 'id_secret')
+    await rejected(sql`UPDATE qpanel.service_credential SET id_secret = uuidv7()`, '23503', 'id_secret')
+  })
+
+  it('takes its secret with it when it is deleted, alone or with its service or its domain', async () => {
+    const [first, second] = [await aService('a'), await aService('b')]
+    const kept = await secret()
+    const alone = await credential(first, 'alone')
+    await credential(first, 'with the service')
+    await credential(second, 'with the domain')
+
+    await accepted(sql`DELETE FROM qpanel.service_credential WHERE id = ${alone}`)
+    expect(await count('secret')).toBe(3)
+    await accepted(sql`DELETE FROM qpanel.service WHERE id = ${first}`)
+    expect(await count('secret')).toBe(2)
+    await accepted(sql`DELETE FROM qpanel.domain`)
+
+    expect(await count('service_credential')).toBe(0)
+    expect(await count('secret')).toBe(1)
+    expect(await count('secret', sql`id = ${kept}`)).toBe(1)
+  })
+
+  it('is read and written by the app role', async () => {
+    const serviceId = await aService()
+    const secretId = await secret()
+
+    await accepted(
+      sql`INSERT INTO qpanel.service_credential (id_service, kind, label, id_secret) VALUES (${serviceId}, 'sftp', 'a', ${secretId})`,
+      app
+    )
+    await accepted(sql`UPDATE qpanel.service_credential SET notes = 'x'`, app)
+    await accepted(sql`DELETE FROM qpanel.service_credential`, app)
+
+    expect(await count('secret')).toBe(0)
+  })
+})
+
+describe('domain_reminder', () => {
+  const aDomain = async (name = 'example.com'): Promise<string> =>
+    domain(await registrar(`r ${name}`), await client(`c ${name}`), name)
+  const reminder = (domainId: string, expiresOn = '2027-01-31', daysBefore = 30) =>
+    sql`INSERT INTO qpanel.domain_reminder (id_domain, expires_on, days_before) VALUES (${domainId}, ${expiresOn}, ${daysBefore})`
+
+  it('needs a domain that exists, an expiry date and a threshold, and dates the sending itself', async () => {
+    const domainId = await aDomain()
+
+    await rejected(sql`INSERT INTO qpanel.domain_reminder (expires_on, days_before) VALUES ('2027-01-31', 30)`, '23502')
+    await rejected(sql`INSERT INTO qpanel.domain_reminder (id_domain, days_before) VALUES (${domainId}, 30)`, '23502')
+    await rejected(sql`INSERT INTO qpanel.domain_reminder (id_domain, expires_on) VALUES (${domainId}, '2027-01-31')`, '23502')
+    await rejected(reminder(await registrar('not a domain')), '23503', 'id_domain')
+    await accepted(reminder(domainId))
+
+    expect(
+      await one(sql<{ recent: boolean }>`
+        SELECT sent_at > now() - interval '1 minute' AND sent_at <= now() AS recent FROM qpanel.domain_reminder
+      `)
+    ).toEqual({ recent: true })
+    await rejected(sql`UPDATE qpanel.domain_reminder SET sent_at = NULL`, '23502')
+  })
+
+  it('takes a positive number of days', async () => {
+    const domainId = await aDomain()
+
+    await accepted(reminder(domainId, '2027-01-31', 1))
+    for (const days of [0, -1]) {
+      await rejected(reminder(domainId, '2027-01-31', days), '23514', 'domain_reminder_days_before_positive')
+    }
+  })
+
+  it('records one mail per domain, expiry date and threshold', async () => {
+    const [first, second] = [await aDomain('a.example.com'), await aDomain('b.example.com')]
+    await accepted(reminder(first, '2027-01-31', 30))
+
+    await rejected(reminder(first, '2027-01-31', 30), '23505', 'domain_reminder_id_domain_expires_on_days_before_unique')
+    await accepted(reminder(first, '2027-01-31', 7))
+    await accepted(reminder(first, '2028-01-31', 30))
+    await accepted(reminder(second, '2027-01-31', 30))
+  })
+
+  it('goes with its domain', async () => {
+    const domainId = await aDomain()
+    await accepted(reminder(domainId))
+
+    await accepted(sql`DELETE FROM qpanel.domain WHERE id = ${domainId}`)
+
+    expect(await count('domain_reminder')).toBe(0)
+  })
+
+  it('is read and written by the app role', async () => {
+    const domainId = await aDomain()
+
+    await accepted(reminder(domainId), app)
+    await accepted(sql`UPDATE qpanel.domain_reminder SET days_before = 7`, app)
+    await accepted(sql`DELETE FROM qpanel.domain_reminder`, app)
   })
 })

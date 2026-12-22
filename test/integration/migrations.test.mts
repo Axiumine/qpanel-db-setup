@@ -331,6 +331,84 @@ describe('the migrations, one at a time, against a real PostgreSQL', () => {
     await succeeds(migrator.migrateToLatest())
   })
 
+  it('ssh-login-gssapi-hostbased refuses to go back while a way uses one of the two, and goes back once none does', async () => {
+    const before = '20261221000200-create-ssh-identity'
+    const after = '20261221000300-ssh-login-gssapi-hostbased'
+    await succeeds(migrator.migrateTo(after))
+    await sql`
+      WITH center AS (INSERT INTO qpanel.datacenter (name) VALUES ('gssapi') RETURNING id),
+           machine AS (INSERT INTO qpanel.server (id_datacenter, name) SELECT id, 'web1' FROM center RETURNING id)
+      INSERT INTO qpanel.ssh_user (id_server, username) SELECT id, 'ada' FROM machine
+    `.execute(db)
+    await sql`INSERT INTO qpanel.ssh_login (id_ssh_user, position, methods) SELECT id, 0, 'password' FROM qpanel.ssh_user`.execute(
+      db
+    )
+
+    for (const methods of ['gssapi-with-mic', 'publickey,hostbased']) {
+      await sql`UPDATE qpanel.ssh_login SET methods = ${methods}`.execute(db)
+
+      const { error } = await migrator.migrateTo(before)
+
+      expect(error).toMatchObject({
+        code: 'P0001',
+        message: 'a way to log in uses gssapi-with-mic or hostbased: remove it first'
+      })
+      expect((await sql`SELECT methods FROM qpanel.ssh_login`.execute(db)).rows).toEqual([{ methods }])
+    }
+
+    await sql`UPDATE qpanel.ssh_login SET methods = 'password'`.execute(db)
+    await succeeds(migrator.migrateTo(before))
+    await expect(sql`UPDATE qpanel.ssh_login SET methods = 'hostbased'`.execute(db)).rejects.toMatchObject({
+      code: '23514',
+      constraint: 'ssh_login_methods'
+    })
+
+    await revertAll(migrator)
+    await succeeds(migrator.migrateToLatest())
+  })
+
+  it('going back from the identities and the service credentials leaves no secret without an owner', async () => {
+    await succeeds(migrator.migrateToLatest())
+    const secret = async (): Promise<string> => {
+      const { rows } = await sql<{ id: string }>`
+        INSERT INTO qpanel.secret (purpose, ciphertext, iv, auth_tag, wrapped_dek, key_version)
+        VALUES ('revert', ${Buffer.from([1])}, ${Buffer.from([2])}, ${Buffer.from([3])}, ${Buffer.from([4])}, 1) RETURNING id
+      `.execute(db)
+      return rows[0]?.id ?? ''
+    }
+    const kept = await secret()
+    await sql`
+      WITH center AS (INSERT INTO qpanel.datacenter (name) VALUES ('owners') RETURNING id),
+           machine AS (INSERT INTO qpanel.server (id_datacenter, name) SELECT id, 'web1' FROM center RETURNING id),
+           account AS (INSERT INTO qpanel.ssh_user (id_server, username) SELECT id, 'ada' FROM machine RETURNING id),
+           identity AS (INSERT INTO qpanel.ssh_identity (kind, label, id_private_key_secret)
+                        VALUES ('key', 'ops', ${await secret()}) RETURNING id)
+      INSERT INTO qpanel.ssh_user_identity (id_ssh_user, id_ssh_identity) SELECT account.id, identity.id FROM account, identity
+    `.execute(db)
+    await sql`
+      WITH seller AS (INSERT INTO qpanel.registrar (name) VALUES ('owners') RETURNING id),
+           buyer AS (INSERT INTO qpanel.client (legal_name) VALUES ('owners') RETURNING id),
+           zone AS (INSERT INTO qpanel.domain (name, id_registrar, id_client, expires_on, price_cents)
+                    SELECT 'owners.example.com', seller.id, buyer.id, '2027-01-31', 0 FROM seller, buyer RETURNING id),
+           host AS (INSERT INTO qpanel.subdomain (id_domain, label) SELECT id, 'www' FROM zone RETURNING id),
+           app AS (INSERT INTO qpanel.service (id_subdomain, name) SELECT id, 'web' FROM host RETURNING id)
+      INSERT INTO qpanel.service_credential (id_service, kind, label, id_secret)
+      SELECT id, 'ftp', 'a', ${await secret()} FROM app
+    `.execute(db)
+
+    // A user keeps at least one way to log in (the service's rule), which the older way back relies on.
+    await sql`INSERT INTO qpanel.ssh_login (id_ssh_user, position, methods) SELECT id, 0, 'publickey' FROM qpanel.ssh_user`.execute(
+      db
+    )
+
+    await succeeds(migrator.migrateTo('20261221000100-create-ssh-host-key'))
+
+    expect((await sql`SELECT id FROM qpanel.secret`.execute(db)).rows).toEqual([{ id: kept }])
+
+    await revertAll(migrator)
+    await succeeds(migrator.migrateToLatest())
+  })
+
   it('records every applied migration in qpanel.kysely_migration, and nothing else is a bookkeeping table', async () => {
     const names = (await migrator.getMigrations()).map((migration) => migration.name)
     const { rows } = await sql<{ name: string }>`SELECT name FROM qpanel.kysely_migration ORDER BY name`.execute(db)

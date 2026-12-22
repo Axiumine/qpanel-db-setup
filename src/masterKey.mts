@@ -47,6 +47,32 @@ export async function addVersion(path: string, io: Output, ops?: FileOps): Promi
   io.out(`Added master key version ${next.current} to ${path} and made it current. Versions in the file: ${versionsOf(next)}.`)
 }
 
+/** How many secrets are on each key version, as the commands print it. */
+function describeCounts(counts: ReadonlyMap<number, number>): string {
+  return counts.size === 0 ? 'none' : [...counts].map(([version, n]) => `${version}: ${n}`).join(', ')
+}
+
+/**
+ * `master-key status`: what a rotation needs to know before its next step, read only: the versions of the file, the current
+ * one, and how many secrets sit on each. ⚠️ Versions and counts, never a key or a secret id. A secret on a version the file
+ * does not have cannot be opened with it, so that ends the run with an error.
+ */
+export async function status(db: Kysely<Database>, ring: MasterKeyRing, io: Output): Promise<void> {
+  io.out(`Master key ring: current version ${ring.current}, versions ${versionsOf(ring)}.`)
+  const counts = await countSecretsByKeyVersion(db)
+  io.out(`Secrets by key version: ${describeCounts(counts)}.`)
+  let pending = 0
+  let lost = 0
+  for (const [version, n] of counts) {
+    if (version !== ring.current) pending += n
+    if (!ring.keys.has(version)) lost += n
+  }
+  io.out(`Secrets not on the current version: ${pending}.`)
+  if (lost > 0) {
+    throw new Error(`${lost} secret(s) are on a key version this file does not have: they cannot be opened with it.`)
+  }
+}
+
 /**
  * `master-key rewrap`, step 2: every secret that is not on the ring's current version gets its data key wrapped under it.
  * An `audit_event` records the run when it touched or refused at least one secret, even when the run then fails, so that
@@ -62,9 +88,7 @@ export async function rewrap(db: Kysely<Database>, ring: MasterKeyRing, io: Outp
   }
   io.out(`Re-wrapped ${progress.rewrapped} secret(s) to key version ${ring.current}.`)
   const counts = await countSecretsByKeyVersion(db)
-  io.out(
-    `Secrets by key version: ${counts.size === 0 ? 'none' : [...counts].map(([version, n]) => `${version}: ${n}`).join(', ')}.`
-  )
+  io.out(`Secrets by key version: ${describeCounts(counts)}.`)
   if (progress.failed > 0) {
     throw new Error(
       `${progress.failed} secret(s) could not be re-wrapped and were left as they are: a key version missing from this ring, or a row that does not decrypt.`

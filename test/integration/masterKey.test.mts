@@ -499,6 +499,55 @@ describe('master-key rewrap', () => {
   })
 })
 
+describe('master-key status', () => {
+  it('shows the versions, the secrets on each and how many wait for a rewrap, and changes nothing', async () => {
+    const { path } = await afterAddVersion()
+    const before = await readSecrets(app)
+
+    const { code, out, err } = await run(['master-key', 'status', '--test', '--path', path])
+
+    expect({ code, out, err }).toEqual({
+      code: 0,
+      out: [
+        target(),
+        'Master key ring: current version 2, versions 1, 2.',
+        'Secrets by key version: 1: 5, 2: 2.',
+        'Secrets not on the current version: 5.'
+      ],
+      err: []
+    })
+    expect(await readSecrets(app)).toEqual(before)
+    expect(await auditEvents()).toEqual([])
+  })
+
+  it('says there are no secrets when there are none', async () => {
+    const path = join(dir, 'key.json')
+    writeRingFile(path, randomRing(2))
+
+    const { code, out } = await run(['master-key', 'status', '--test', '--path', path])
+
+    expect({ code, out: out.slice(2) }).toEqual({
+      code: 0,
+      out: ['Secrets by key version: none.', 'Secrets not on the current version: 0.']
+    })
+  })
+
+  it('fails when a secret is on a version the file does not have, and counts only the ones it cannot open', async () => {
+    const { path, ring2 } = await afterAddVersion()
+    writeRingFile(path, withoutVersion(ring2, 1))
+
+    const { code, out, err } = await run(['master-key', 'status', '--test', '--path', path])
+
+    expect(code).toBe(1)
+    expect(out.slice(1)).toEqual([
+      'Master key ring: current version 2, versions 2.',
+      'Secrets by key version: 1: 5, 2: 2.',
+      'Secrets not on the current version: 5.'
+    ])
+    expect(err).toEqual(['5 secret(s) are on a key version this file does not have: they cannot be opened with it.'])
+  })
+})
+
 describe('master-key retire', () => {
   it('refuses while a secret still uses the version, and drops it once none does, with every secret still readable', async () => {
     const { path, plaintexts } = await afterAddVersion()
@@ -559,6 +608,7 @@ describe('master-key retire', () => {
 
 describe('the role of the master-key commands', () => {
   it.each([
+    ['status', ['master-key', 'status']],
     ['rewrap', ['master-key', 'rewrap']],
     ['retire', ['master-key', 'retire', '1']]
   ])('refuses to run %s as the migrator, changes nothing and does not print its password', async (_label, command) => {
@@ -618,6 +668,7 @@ describe('what a master-key command leaves behind', () => {
   }
 
   it.each([
+    ['a status', ['master-key', 'status'], false],
     ['a rewrap that succeeds', ['master-key', 'rewrap'], false],
     ['a rewrap that fails on a secret', ['master-key', 'rewrap'], true],
     ['a retire that is refused', ['master-key', 'retire', '1'], true],

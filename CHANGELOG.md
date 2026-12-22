@@ -10,7 +10,33 @@ A new migration is a change to every service that installs the package: it reach
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-21
+
+Needs `@axiumine/qpanel-common` `^0.17.3`.
+
+### Added
+
+- Migrations: `ssh_address` (other addresses of a server, at most eight), `ssh_host_key`, `ssh_identity` and
+  `ssh_user_identity` (a key many users share), `gssapi-with-mic` and `hostbased` in `ssh_login.methods`, `service_credential`
+  (enum `service_credential_kind`) and `domain_reminder`. Reverting `ssh_identity` or `service_credential` deletes their rows
+  and so their secrets; reverting the two new methods refuses while a way uses one.
+- `master-key status [--test] --path <file>`: the versions of the file, the secrets on each and how many wait for a `rewrap`;
+  read only, exit `1` when a secret is on a version the file does not have.
+- `keygrip status` (version, fingerprint, number of keys and the version each watching service holds), `keygrip undo` (the
+  previous key signs again, the newer one still verifies) and `keygrip rewrap` (a new `KEYGRIP_KEK`, from `KEYGRIP_KEK_NEW`).
+  Safe orders for running services: README, "The Keygrip key set".
+
 ### Changed
+
+- The `keygrip` commands that write the set are a compare-and-set on its version, and the record has a new field, `issued`
+  (the highest key number ever given). They say that a watching service reloads by itself instead of asking for restarts.
+
+### Fixed
+
+- The release workflow passes the two Infisical settings to the gates it calls: without them the `qodana` job of a tag run
+  failed, and nothing was published.
+- The CI job makes the passwords of its throwaway datastores at run time instead of spelling them in `gates.yml`.
+- A failed `qodana` job names the rule, severity, file and line of each finding, never what it found.
 
 - `sql/bootstrap.sql` sets the app role's connection limit at every run, not only when it creates the role: **400 for `env=test`**, 40 for
   the others. A rerun brings an older environment, or a limit changed by hand, back to that figure. The test database serves the Stryker

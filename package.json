@@ -1,6 +1,6 @@
 {
   "name": "@axiumine/qpanel-db-setup",
-  "version": "0.10.1",
+  "version": "0.11.0",
   "description": "qPanel PostgreSQL migrations and the runner that applies them",
   "homepage": "https://github.com/Axiumine/qpanel-db-setup#readme",
   "repository": {
@@ -53,7 +53,7 @@
     "hooks:install": "git rev-parse --git-dir > /dev/null 2>&1 && git config core.hooksPath .githooks || true"
   },
   "dependencies": {
-    "@axiumine/qpanel-common": "^0.16.0",
+    "@axiumine/qpanel-common": "^0.17.3",
     "@node-rs/bcrypt": "^2.0.0",
     "kysely": "^0.29.9",
     "pg": "^8.23.1",

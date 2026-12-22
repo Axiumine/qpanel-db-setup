@@ -19,7 +19,7 @@ import {
   type Wanted
 } from './infisical.mts'
 import { runKeygrip } from './keygrip.mts'
-import { addVersion, mint, retire, rewrap } from './masterKey.mts'
+import { addVersion, mint, retire, rewrap, status } from './masterKey.mts'
 import { createMigrator, MIGRATIONS_DIR, type Output, runCommand } from './migrator.mts'
 import { hashPassword } from './password.mts'
 import { type OpenAdminRedis, type OpenRedis, openRedisCluster, redisConfigFromEnv } from './redis.mts'
@@ -112,11 +112,12 @@ async function runMasterKey(
 ): Promise<void> {
   if (invocation.action === 'mint') return mint(invocation.path, io)
   if (invocation.action === 'add-version') return addVersion(invocation.path, io)
-  if (invocation.action === 'rewrap') {
+  if (invocation.action === 'status' || invocation.action === 'rewrap') {
     const { test, path } = invocation
+    const run = invocation.action === 'status' ? status : rewrap
     // A ring that cannot be read stops the run before it connects to anything.
     const ring = readMasterKeyRing(path)
-    return withAppDatabase(test, env, io, secrets, (db) => rewrap(db, ring, io))
+    return withAppDatabase(test, env, io, secrets, (db) => run(db, ring, io))
   }
   const { test, path, version } = invocation
   const countOnVersion = (on: number): Promise<number> =>
@@ -183,7 +184,8 @@ async function runMigration(
  */
 function wantedFrom(invocation: Invocation, env: NodeJS.ProcessEnv): Wanted | undefined {
   if (invocation.command === 'create' || invocation.command === 'session-key') return undefined
-  if (invocation.command === 'master-key' && invocation.action !== 'rewrap' && invocation.action !== 'retire') return undefined
+  // `mint` and `add-version` only write the key file: they are the `master-key` actions with no database to choose.
+  if (invocation.command === 'master-key' && !('test' in invocation)) return undefined
   if (!('test' in invocation && invocation.test)) return { names: INFISICAL_NAMES, secretPaths: INFISICAL_SECRET_PATHS }
   const name =
     invocation.command === 'master-key' || invocation.command === 'admin' ? 'DATABASE_URL_TEST' : 'DATABASE_MIGRATOR_URL_TEST'
