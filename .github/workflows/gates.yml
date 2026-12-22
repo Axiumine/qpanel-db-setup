@@ -1,5 +1,6 @@
-# The gates of qpanel-db-setup, run on GitHub — the second caller of the gates the
-# .githooks/ hooks run locally: the same commands, on a second machine.
+# The gates of qpanel-db-setup, run on GitHub: SAST, advisories, lint and types as the .githooks/ hooks run them, on a
+# second machine, and the tests, which no hook runs (owner, 2026-12-22): coverage 100% on a pull request and on main,
+# and on a `v*` tag the mutation score of 100 and Qodana too.
 #
 # ⚠️ Every job but `approval` runs on the owner's self-hosted runners and never on a GitHub-hosted image:
 # `runs-on: [self-hosted, Linux, X64]`. `approval` only echoes: it runs on the org runner `app1`, and on
@@ -615,7 +616,7 @@ jobs:
           echo "ok    the backup role dumped all $tables tables, Kysely's two included"
 
       # The lint and type gates run when package.json declares them, the same reading the hooks do.
-      # Coverage and mutation always run in full here, because the PostgreSQL above is what they need.
+      # The tests run only here, against the PostgreSQL above: coverage on every run of code, mutation on a release tag.
       - name: Which gates does this package declare
         id: scripts
         if: steps.scaffold.outputs.present == 'true'
@@ -674,7 +675,8 @@ jobs:
           if-no-files-found: error
 
       - name: Gate 6 - mutation score 100 (yarn test:mutation)
-        if: steps.docs.outputs.docs_only != 'true' && steps.scripts.outputs.mutation == 'true'
+        # Mutation on a release tag only (owner, 2026-12-22).
+        if: startsWith(github.ref, 'refs/tags/v') && steps.docs.outputs.docs_only != 'true' && steps.scripts.outputs.mutation == 'true'
         run: yarn test:mutation
 
       # The cluster is thrown away whatever happened above, cancelled and failed runs included.
@@ -747,6 +749,7 @@ jobs:
 
       # The Infisical settings are on this step alone: nothing that ran before it could see them.
       - name: Scan with Qodana
+        id: scan
         env:
           INFISICAL_URL: ${{ secrets.INFISICAL_URL }}
           INFISICAL_CA_CERTS: ${{ secrets.INFISICAL_CA_CERTS }}
@@ -770,7 +773,8 @@ jobs:
       # The scan prints counts and a link that needs a login. This names the place of each finding, and nothing of what it
       # found: the log is public.
       - name: Name the findings
-        if: ${{ failure() }}
+        # Only a failed scan has findings to name, not a failed step before it.
+        if: ${{ failure() && steps.scan.outcome == 'failure' }}
         run: python3 -I .github/tools/print-qodana-findings.py "$RUNNER_TEMP/qodana-results"
 
       # ⚠️ Keep last. The linter leaves `.idea` files the runner's own user may not delete, and the next checkout into this folder

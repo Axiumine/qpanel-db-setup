@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# pre-commit — secret guard, then lint and types where declared, and the coverage gate.
+# pre-commit — secret guard, then lint and formatting. No test runs here (owner, 2026-12-22).
 #
 # Installed as a per-repo copy (not a symlink: nothing else can move out from
 # under it). Four independent checks, cheapest first — check 0 reads the
@@ -7,7 +7,7 @@
 #   0. a working-tree env line the parsers here disagree on -> block
 #   1. staged PATH looks like a secret file             -> block
 #   2. staged ADDED LINES contain a high-entropy secret -> block
-#   3. lint / types, when package.json declares them, and the suite red or coverage < 100% -> block
+#   3. lint / format, declared by package.json and not clean -> block
 #
 # Patterns are deliberately narrow enough that the committed `env.example` /
 # `env.shared.example` placeholder templates pass, and a line that is a
@@ -329,52 +329,30 @@ fi
 # missing prerequisite blocks: there is no warn-and-continue mode.
 # ---------------------------------------------------------------------------
 if [ ! -f package.json ]; then
-	echo 'pre-commit: secret guard passed. No package.json yet — the lint, type and coverage gates start once it exists.'
+	echo 'pre-commit: secret guard passed. No package.json yet — the lint gate starts once it exists.'
 	exit 0
 fi
 
 # ---------------------------------------------------------------------------
-# Gate 3 — lint and types where this package declares them, then coverage. Same
-# bars as .githooks/pre-push, before the commit instead of after the push.
+# Gate 3 — lint and formatting, when this package declares `lint:check`. The same bar as .githooks/pre-push, before
+# the commit instead of after it.
 #
-# The threshold lives in the vitest config (`thresholds: { 100: true }`). This hook
-# never softens it. It only decides *when* it runs.
+# The gate is keyed on what package.json DECLARES, read the way .github/workflows/gates.yml reads it. This is not a
+# warn-and-continue: a declared gate blocks like any other.
 #
-# ⚠️ qpanel-db-setup has not decided its toolchain yet: eslint, prettier and
-# TypeScript may or may not be here. So the lint and type gates are keyed on what
-# package.json DECLARES — `lint:check` and `typecheck`, read the way
-# .github/workflows/gates.yml reads them — and run when it does. This is not a
-# warn-and-continue: a declared gate blocks like any other, and the day a script is
-# added the gate is on without anybody touching this hook.
+# No test runs here (owner, 2026-12-22). The type check runs in pre-push; the tests with 100% coverage run in CI on
+# every pull request and on main; mutation testing and Qodana run in CI on a `v*` tag only. Never start
+# `yarn test:mutation` by hand.
 #
-# ⚠️ The coverage gate needs a reachable PostgreSQL. Every migration replays against
-# the real `qpanel_test` database, up and back down, so a commit staged on a machine
-# with no test database blocks here rather than at push time. That is the better end
-# to find out, but it is a change: `git commit --no-verify` is the escape hatch, and
-# the push still gates.
-#
-# What this hook does NOT run, and why: mutation, because it is the slowest gate by a
-# wide margin and pre-push already enforces it (never start `yarn test:mutation` by
-# hand); the secret guard above is the part that never waits for a toolchain.
-#
-# Ahead of every gate: node. They shell out to yarn. Yarn 4 does not enforce
-# `engines.node`, so the check below is the enforcement.
+# Ahead of the gate: node. It shells out to yarn. Yarn 4 does not enforce `engines.node`, so the check below is the
+# enforcement.
 #
 # Bypass: `git commit --no-verify` (whole hook).
 # ---------------------------------------------------------------------------
 
-# Only these can move a verdict: the sources and the test suite, the SQL and Redis
-# bootstrap the integration suite may replay, the semgrep rules, the dependency
-# manifests (SCA), the test and lint configs, and the hooks
-# themselves. Deletions count — dropping a test file lowers coverage as surely as
-# adding untested code — so D stays in the filter. Docs, the env template and
-# .gitignore do not.
-#
-# `coverage-exempt.txt` and `scripts/coverage-audit.mjs` join them for the same
-# reason. The gate that proves every source file is actually in the coverage report
-# reads one and is the other, so a commit that adds an exemption — the single edit
-# that can widen the hole this gate exists to close — would otherwise be the commit
-# that ran no gate at all.
+# Only these start the lint gate: the sources and the test suite, the SQL and Redis bootstrap, the semgrep rules, the
+# dependency manifests, the test and lint configs, the coverage audit and the hooks themselves. Deletions count, so D
+# stays in the filter. Docs, the env template and .gitignore do not.
 RELEVANT_PATHS='^(migrations/|seed/|sql/|redis/|src/|lib/|scripts/|test/|semgrep/|\.githooks/|package\.json$|yarn\.lock$'
 RELEVANT_PATHS+='|vitest[^/]*\.m?[jt]s$|tsconfig[^/]*\.json$|stryker[^/]*\.config\.m?[jt]s$'
 RELEVANT_PATHS+='|eslint\.config\.m?[jt]s$|\.prettier(rc|ignore)$|coverage-exempt\.txt$)'
@@ -388,7 +366,7 @@ if ! STAGED="$(git diff --cached --name-only --diff-filter=ACMRD)"; then
 fi
 
 if [ -z "$STAGED" ] || ! grep -Eq "$RELEVANT_PATHS" <<< "$STAGED"; then
-	echo 'pre-commit: no source/config changes staged — lint, type and coverage gates skipped.'
+	echo 'pre-commit: no source/config changes staged — lint gate skipped.'
 	exit 0
 fi
 
@@ -463,7 +441,7 @@ if ! node_satisfies; then
 fi
 
 if ! command -v yarn > /dev/null 2>&1; then
-	gate_block 'yarn not found in PATH — cannot run the lint, type-check or coverage gates.' \
+	gate_block 'yarn not found in PATH — cannot run the lint gate.' \
 		'npm install -g corepack@0.36.0 && corepack enable'
 fi
 
@@ -497,80 +475,8 @@ else
 	echo 'pre-commit: lint gate not active — package.json declares no lint:check script.'
 fi
 
-if [ "$(declares typecheck)" = true ]; then
-	echo 'pre-commit: type-checking (yarn typecheck)…'
-
-	if ! yarn typecheck; then
-		cat >&2 << 'EOF'
-
-pre-commit: BLOCKED — the project does not type-check.
-
-Fix the errors above. Do NOT relax the compiler options in tsconfig.json, and do not
-narrow the include of the test tsconfig.
-
-Bypass once (pre-push still gates): git commit --no-verify
-EOF
-		exit 1
-	fi
-else
-	echo 'pre-commit: type gate not active — package.json declares no typecheck script.'
-fi
-
-# The coverage gate below boots the code against live datastores. A key that is not
-# configured would otherwise surface as a connection error deep in the suite, under the
-# coverage banner, which sends the reader after the wrong thing. So the keys are checked
-# by NAME first: a key counts as present when it is set in the environment (direnv exports
-# `.env.shared`) or has a value in this tree's env file (`$ENV_FILE`, above). A value is never
-# read into a variable here, printed or logged.
-DATASTORE_KEYS=(DATABASE_MIGRATOR_URL_TEST)
-
-datastore_keys_missing() {
-	local key
-	for key in "${DATASTORE_KEYS[@]}"; do
-		[ -n "${!key:-}" ] && continue
-		[ -f "$ENV_FILE" ] && grep -Eq "^[[:space:]]*${key}=([\"'][^\"']|[^\"'[:space:]])" "$ENV_FILE" && continue
-		printf '%s ' "$key"
-	done
-	return 0
-}
-
-MISSING_KEYS="$(datastore_keys_missing)"
-if [ -n "$MISSING_KEYS" ]; then
-	gate_block "the coverage gate needs the PostgreSQL test database (DATABASE_MIGRATOR_URL_TEST, role qpanel_test_migrator), and these keys have no value (names only): $MISSING_KEYS" \
-		'# values: env.example lists each key and where it comes from. The shared ones live in the' \
-		'# workspace .env.shared (cp env.shared.example .env.shared; cp envrc .envrc; direnv allow)' \
-		"# and the rest in $ENV_FILE — never print or commit either." \
-		"# check what is set, key names only:  grep -oE '^[A-Za-z_0-9]+' $ENV_FILE"
-fi
-
-
-echo 'pre-commit: replaying every migration against a real PostgreSQL, gated at 100% coverage (yarn test:cov)…'
-
-if ! yarn test:cov; then
-	cat >&2 << 'EOF'
-
-pre-commit: BLOCKED — the suite is red, or coverage fell below 100%.
-
-Coverage first, because it is the newer half of this gate: the vitest config carries
-`thresholds: { 100: true }`, so a statement, branch, function or line that no test
-reaches fails the commit with a threshold message rather than an assertion one.
-Never lower the threshold to get a commit through — drive the uncovered branch
-instead.
-
-A red suite instead means a migration no longer replays cleanly against a real
-PostgreSQL, or its `down` no longer converges from a partially applied state. Read a
-burst of unrelated assertion failures as one shifted step in the down-tests, not as a
-dozen problems. Applied migrations are immutable: the fix is a NEW migration.
-
-A `permission denied`, `role … does not exist` or `connection refused` means the
-test database is not set up as the suite expects: DATABASE_MIGRATOR_URL_TEST must be
-the qpanel_test_migrator role of a database created by
-`sql/bootstrap.sql -v env=test` (docs/postgres.md).
-
-Bypass once (pre-push still gates): git commit --no-verify
-EOF
-	exit 1
-fi
-
-echo 'pre-commit: 100% coverage held.'
+# Soft hooks (owner, 2026-12-22): no test runs here. The tests with 100% coverage run in CI on every pull request and on main;
+# mutation testing (100) and Qodana run in CI on a `v*` tag only.
+# The type check runs in pre-push.
+echo 'pre-commit: secret guard and lint clean.'
 exit 0
