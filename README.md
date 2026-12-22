@@ -63,7 +63,7 @@ credential for another repo, and the package is public, so the service installs 
 instead of cloning this repo, and builds the same schema the repo's own CI and production build: `sql/bootstrap.sql`, then every
 migration. No hand copy of a table.
 
-1. **A dev dependency** of the service: `"@axiumine/qpanel-db-setup": "^0.12.0"`. It pulls in
+1. **A dev dependency** of the service: `"@axiumine/qpanel-db-setup": "^0.12.1"`. It pulls in
    `@axiumine/qpanel-common`, which a service has anyway. A new migration reaches a service's CI only after a release of
    this package and a range bump, like `qpanel-common`.
 2. **The job** has a PostgreSQL 18.7 `services:` container and throwaway passwords (the superuser's, the migrator's, the app's), then,

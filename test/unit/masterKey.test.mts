@@ -486,7 +486,7 @@ describe('the lock that add-version and retire hold on the master key file', () 
     const before = readFileSync(path, 'utf8')
     writeFileSync(`${path}.lock`, 'left by a killed command', { mode: 0o600 })
 
-    await expect(command(path)).rejects.toMatchObject({ message: locked(path) })
+    await expect(command(path)).rejects.toMatchObject({ message: locked(path), cause: { code: 'EEXIST' } })
 
     expect(readFileSync(path, 'utf8')).toBe(before)
     expect(readFileSync(`${path}.lock`, 'utf8')).toBe('left by a killed command')
