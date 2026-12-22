@@ -1,8 +1,8 @@
 # A release of this package (ADR-027 and ADR-052 of the parent workspace): a pushed tag `v<version>` runs every gate on the
 # owner's self-hosted runners, builds the tarball on a fresh GitHub-hosted VM and publishes it to npmjs.org with npm trusted
-# publishing (OIDC). There is no npm token, no one-time code and no secret anywhere: the publish job is authenticated by the
-# identity of this workflow, which the owner registers once on npmjs.org as the package's trusted publisher (this repository,
-# this file name, the environment `npm-publish`).
+# publishing (OIDC). There is no npm token and no one-time code, and `build` and `publish` hold no secret: the publish job is
+# authenticated by the identity of this workflow, which the owner registers once on npmjs.org as the package's trusted
+# publisher (this repository, this file name, the environment `npm-publish`).
 #
 # ⚠️ Renaming this file breaks publishing until the trusted publisher on npmjs.org names the new one.
 #
@@ -32,6 +32,11 @@ permissions:
 jobs:
   gates:
     uses: ./.github/workflows/gates.yml
+    # A called workflow gets no secret unless its caller passes it (variables do arrive): these two, for the `qodana` job, and
+    # named one by one, so no other secret of the repository reaches a gate.
+    secrets:
+      INFISICAL_URL: ${{ secrets.INFISICAL_URL }}
+      INFISICAL_CA_CERTS: ${{ secrets.INFISICAL_CA_CERTS }}
     # What gates.yml asks for: `actions: read` serves its documentation-only decision, which a tag never takes, and a
     # called workflow that asks for more than its caller job grants fails the whole run. `id-token: write` is for its `qodana` job
     # alone (parent ADR-057): the other jobs of gates.yml ask for none, and `build` and `publish` below are not touched by it.

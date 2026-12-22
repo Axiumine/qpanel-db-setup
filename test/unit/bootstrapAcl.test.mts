@@ -1,5 +1,4 @@
 import { spawnSync } from 'node:child_process'
-import { createHash } from 'node:crypto'
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, join } from 'node:path'
@@ -114,7 +113,8 @@ describe('redis/bootstrap-acl.sh', () => {
 
   it('sends the hash of the password over standard input, never as an argument', () => {
     const run = bootstrap()
-    const hash = createHash('sha256').update(PASSWORD).digest('hex')
+    // SHA-256 of PASSWORD, taken from `sha256sum`, not from the hashing this test checks.
+    const hash = '088c2dfe673b7741f5e13490f4898f6037d3259cee130c6ea857d03c1ff20083'
 
     expect(run.argv).not.toContain(hash)
     expect(run.argv).not.toContain('SETUSER')

@@ -3,11 +3,11 @@
 #
 # ⚠️ Every job but `approval` runs on the owner's self-hosted runners and never on a GitHub-hosted image:
 # `runs-on: [self-hosted, Linux, X64]`. `approval` only echoes: it runs on the org runner `app1`, and on
-# `ubuntu-24.04` for a pull request from a fork (parent ADR-059). The runners never use the
+# `ubuntu-24.04` for a pull request from a fork (parent ADR-060). The runners never use the
 # LAN: they install straight from npmjs.org. This repository depends on public packages only,
 # and every qPanel package is public (parent ADR-045, ADR-048), so a runner needs no npm token.
-# This file references no secret. Every password below is a throwaway one, made up for a database and
-# a cluster that exist for the length of this job.
+# Only the `qodana` job, on a release, reads a secret: the two Infisical settings a tag run passes in (parent ADR-057). Every
+# password is a throwaway one, made at run time for a database and a cluster that exist for the length of the job.
 #
 # ⚠️ The job id and name `gates` must not be renamed: a branch protection rule, the day
 # the plan allows one, refers to it by that exact string.
@@ -50,6 +50,12 @@ on:
   pull_request:
     branches: ['main']
   workflow_call:
+    # What `release.yml` passes to the `qodana` job. Not required: every other job runs without them.
+    secrets:
+      INFISICAL_URL:
+        required: false
+      INFISICAL_CA_CERTS:
+        required: false
 
 # `actions: read` is for one step: the documentation-only decision reads the latest successful run of this file.
 permissions:
@@ -87,21 +93,12 @@ jobs:
     # reads like somebody pressed a button rather than like a budget running out. Mutation is the
     # slow gate. This stays a cap and not a removal: a hung job still dies.
     timeout-minutes: 120
-    env:
-      # Throwaway values for a datastore that lives and dies with this job. They are not secrets and
-      # are never used anywhere else; every command below reads them through these names.
-      CI_PG_SUPERUSER_PASSWORD: throwaway-postgres-superuser
-      CI_MIGRATOR_PASSWORD: throwaway-migrator-password
-      CI_APP_PASSWORD: throwaway-app-password
-      CI_BACKUP_PASSWORD: throwaway-backup-password
-      CI_REDIS_PASSWORD: throwaway-redis-admin-password
-      CI_REDIS_USER_PASSWORD: throwaway-redis-dev-user-password
     services:
       postgres:
         # PostgreSQL 18, as on the owner's servers (18.7 today): the migrations use `uuidv7()`, which 18 introduced.
         image: postgres:18.7@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
         env:
-          POSTGRES_PASSWORD: throwaway-postgres-superuser
+          POSTGRES_PASSWORD: ${{ format('{0}-{1}', github.run_id, github.run_attempt) }}
         # A container port with no host port publishes to a random free one, so two jobs on one
         # runner host never collide. It is read back as job.services.postgres.ports['5432'].
         # Bound to the loopback address of the runner host, so no other machine can reach the throwaway superuser (S-36); the host port
@@ -120,6 +117,29 @@ jobs:
           # The whole history: the documentation-only decision compares this commit with an older one.
           fetch-depth: 0
           persist-credentials: false
+
+      # Throwaway values for datastores that live and die with this job, made here and written nowhere in the repository.
+      # Every command below reads them through these names.
+      - name: Make the passwords of the throwaway datastores
+        run: |
+          set -euo pipefail
+          for name in CI_MIGRATOR_PASSWORD CI_APP_PASSWORD CI_BACKUP_PASSWORD CI_REDIS_PASSWORD CI_REDIS_USER_PASSWORD; do
+            value="$(python3 -I -c 'import secrets; print(secrets.token_hex(24))')"
+            echo "::add-mask::$value"
+            echo "$name=$value" >> "$GITHUB_ENV"
+          done
+
+      # The service container starts before any step, so it starts with the guessable value above. From here the superuser has a
+      # password of this run that no file holds (S-36). Nothing needs it: every superuser command goes through `docker exec`
+      # over the container's local socket.
+      - name: Give the PostgreSQL superuser a password of this run (S-36)
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          password="$(openssl rand -hex 24)"
+          echo "::add-mask::$password"
+          docker exec "$PG_CONTAINER" psql -U postgres -v ON_ERROR_STOP=1 -q -c "ALTER ROLE postgres PASSWORD '$password'"
 
       - name: Is there a package yet
         id: scaffold
@@ -161,8 +181,8 @@ jobs:
       #
       # Through `docker exec -i <container> psql … -f -` with the file on stdin: the runner host
       # may have no psql, and the container's own client is the matching version anyway. The
-      # superuser connects over the container's local socket. The three passwords come from the job
-      # env as references, so they never sit on a line of their own in this file.
+      # superuser connects over the container's local socket. The three passwords come from the job's
+      # environment, which a step above filled: none of them is written in this file.
       # ---------------------------------------------------------------------------------------
       - name: Bootstrap PostgreSQL, first run (sql/bootstrap.sql -v env=test)
         if: steps.docs.outputs.docs_only != 'true'
@@ -746,3 +766,21 @@ jobs:
           # (uid and gid of the runner, inside the container) could not write the runner's files.
           qodana scan --run-promo true --coverage-dir coverage --user 0:0 \
             --results-dir "$RUNNER_TEMP/qodana-results" --cache-dir "$RUNNER_TEMP/qodana-cache"
+
+      # The scan prints counts and a link that needs a login. This names the place of each finding, and nothing of what it
+      # found: the log is public.
+      - name: Name the findings
+        if: ${{ failure() }}
+        run: python3 -I .github/tools/print-qodana-findings.py "$RUNNER_TEMP/qodana-results"
+
+      # ⚠️ Keep last. The linter leaves `.idea` files the runner's own user may not delete, and the next checkout into this folder
+      # then fails. Root of the rootless Docker may: the scan's image, this job's checkout alone, no network. It never fails
+      # the job: a release must not stop on a cleanup.
+      - name: Remove what the scan left in the checkout
+        if: ${{ always() }}
+        run: |
+          image="$(sed -n 's/^image: //p' qodana.yaml 2> /dev/null)" || true
+          if [ -n "$image" ] && [ -e .idea ]; then
+            docker run --rm --network none --user 0:0 --entrypoint rm -v "$GITHUB_WORKSPACE:/work" "$image" -rf /work/.idea ||
+              echo '::warning::.idea could not be removed: the next checkout on this runner may fail'
+          fi
