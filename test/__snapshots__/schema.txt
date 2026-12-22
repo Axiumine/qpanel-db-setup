@@ -10,6 +10,7 @@ app role on db_instance: DELETE, INSERT, SELECT, UPDATE
 app role on db_instance_node: DELETE, INSERT, SELECT, UPDATE
 app role on domain: DELETE, INSERT, SELECT, UPDATE
 app role on domain_reminder: DELETE, INSERT, SELECT, UPDATE
+app role on email_change: DELETE, INSERT, SELECT, UPDATE
 app role on kysely_migration: none
 app role on kysely_migration_lock: none
 app role on registrar: DELETE, INSERT, SELECT, UPDATE
@@ -145,6 +146,15 @@ column domain_reminder.id: uuid, not null, default uuidv7()
 column domain_reminder.id_domain: uuid, not null
 column domain_reminder.sent_at: timestamp with time zone, not null, default now()
 column domain_reminder.updated_at: timestamp with time zone, not null, default now()
+column email_change.admin_updated_at: timestamp with time zone, not null
+column email_change.created_at: timestamp with time zone, not null, default now()
+column email_change.expires_at: timestamp with time zone, not null
+column email_change.id_admin: smallint, not null, default 1
+column email_change.new_email: citext, not null
+column email_change.old_email: citext, not null
+column email_change.password_changed_at: timestamp with time zone, not null
+column email_change.token_digest: text, not null
+column email_change.updated_at: timestamp with time zone, not null, default now()
 column registrar.created_at: timestamp with time zone, not null, default now()
 column registrar.icon_bytes: bytea, null
 column registrar.icon_mime: text, null
@@ -318,6 +328,9 @@ constraint domain_reminder.domain_reminder_days_before_positive: CHECK ((days_be
 constraint domain_reminder.domain_reminder_id_domain_expires_on_days_before_unique: UNIQUE (id_domain, expires_on, days_before)
 constraint domain_reminder.domain_reminder_pkey: PRIMARY KEY (id)
 constraint domain_reminder.id_domain: FOREIGN KEY (id_domain) REFERENCES domain(id) ON DELETE CASCADE
+constraint email_change.email_change_pkey: PRIMARY KEY (id_admin)
+constraint email_change.email_change_token_digest_sha256: CHECK ((token_digest ~ '^[0-9a-f]{64}$'::text))
+constraint email_change.id_admin: FOREIGN KEY (id_admin) REFERENCES admin(id) ON DELETE CASCADE
 constraint registrar.registrar_icon_both_or_none: CHECK (((icon_mime IS NULL) = (icon_bytes IS NULL)))
 constraint registrar.registrar_icon_mime_allowed: CHECK ((icon_mime = ANY (ARRAY['image/png'::text, 'image/jpeg'::text, 'image/webp'::text])))
 constraint registrar.registrar_icon_size_limit: CHECK ((octet_length(icon_bytes) <= 131072))
@@ -452,6 +465,7 @@ index domain_name_unique: CREATE UNIQUE INDEX domain_name_unique ON qpanel.domai
 index domain_pkey: CREATE UNIQUE INDEX domain_pkey ON qpanel.domain USING btree (id)
 index domain_reminder_id_domain_expires_on_days_before_unique: CREATE UNIQUE INDEX domain_reminder_id_domain_expires_on_days_before_unique ON qpanel.domain_reminder USING btree (id_domain, expires_on, days_before)
 index domain_reminder_pkey: CREATE UNIQUE INDEX domain_reminder_pkey ON qpanel.domain_reminder USING btree (id)
+index email_change_pkey: CREATE UNIQUE INDEX email_change_pkey ON qpanel.email_change USING btree (id_admin)
 index registrar_name_unique: CREATE UNIQUE INDEX registrar_name_unique ON qpanel.registrar USING btree (name)
 index registrar_pkey: CREATE UNIQUE INDEX registrar_pkey ON qpanel.registrar USING btree (id)
 index secret_pkey: CREATE UNIQUE INDEX secret_pkey ON qpanel.secret USING btree (id)
@@ -509,6 +523,7 @@ trigger db_instance.db_instance_set_updated_at: CREATE TRIGGER db_instance_set_u
 trigger db_instance_node.db_instance_node_set_updated_at: CREATE TRIGGER db_instance_node_set_updated_at BEFORE UPDATE ON qpanel.db_instance_node FOR EACH ROW EXECUTE FUNCTION set_updated_at()
 trigger domain.domain_set_updated_at: CREATE TRIGGER domain_set_updated_at BEFORE UPDATE ON qpanel.domain FOR EACH ROW EXECUTE FUNCTION set_updated_at()
 trigger domain_reminder.domain_reminder_set_updated_at: CREATE TRIGGER domain_reminder_set_updated_at BEFORE UPDATE ON qpanel.domain_reminder FOR EACH ROW EXECUTE FUNCTION set_updated_at()
+trigger email_change.email_change_set_updated_at: CREATE TRIGGER email_change_set_updated_at BEFORE UPDATE ON qpanel.email_change FOR EACH ROW EXECUTE FUNCTION set_updated_at()
 trigger registrar.registrar_set_updated_at: CREATE TRIGGER registrar_set_updated_at BEFORE UPDATE ON qpanel.registrar FOR EACH ROW EXECUTE FUNCTION set_updated_at()
 trigger secret.secret_audit_created: CREATE TRIGGER secret_audit_created AFTER INSERT ON qpanel.secret FOR EACH ROW EXECUTE FUNCTION audit_secret_change()
 trigger secret.secret_audit_removed: CREATE TRIGGER secret_audit_removed AFTER DELETE ON qpanel.secret FOR EACH ROW EXECUTE FUNCTION audit_secret_change()

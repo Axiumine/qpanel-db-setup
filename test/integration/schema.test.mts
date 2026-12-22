@@ -2545,3 +2545,86 @@ describe('domain_reminder', () => {
     await accepted(sql`DELETE FROM qpanel.domain_reminder`, app)
   })
 })
+
+describe('email_change', () => {
+  const DIGEST = 'a'.repeat(64)
+  const anAdmin = () => accepted(sql`INSERT INTO qpanel.admin (email, password_hash) VALUES ('admin@example.com', 'hash')`)
+
+  // Every column a request must give, by name, so that one test can leave each out in turn.
+  const COLUMNS: Record<string, unknown> = {
+    token_digest: DIGEST,
+    old_email: 'admin@example.com',
+    new_email: 'new@example.com',
+    password_changed_at: '2026-12-01T00:00:00Z',
+    admin_updated_at: '2026-12-01T00:00:00Z',
+    expires_at: '2027-12-01T00:00:00Z'
+  }
+  const pending = (values: Record<string, unknown> = COLUMNS) =>
+    sql`INSERT INTO qpanel.email_change (${sql.join(Object.keys(values).map((column) => sql.ref(column)))})
+        VALUES (${sql.join(Object.values(values))})`
+
+  it('needs every column of a request, and fills in the rest itself', async () => {
+    await anAdmin()
+
+    for (const left of Object.keys(COLUMNS)) {
+      await rejected(pending(Object.fromEntries(Object.entries(COLUMNS).filter(([column]) => column !== left))), '23502')
+    }
+    await accepted(pending())
+
+    expect(
+      await one(sql<{ id_admin: number; stamped: boolean }>`
+        SELECT id_admin, created_at <= now() AND updated_at <= now() AS stamped FROM qpanel.email_change
+      `)
+    ).toEqual({ id_admin: 1, stamped: true })
+  })
+
+  it('holds one pending change: a second one fails', async () => {
+    await anAdmin()
+    await accepted(pending())
+
+    await rejected(pending({ ...COLUMNS, token_digest: 'b'.repeat(64) }), '23505', 'email_change_pkey')
+    expect(await count('email_change')).toBe(1)
+  })
+
+  it('belongs to the admin that exists, and to no other', async () => {
+    await rejected(pending(), '23503', 'id_admin')
+    await anAdmin()
+
+    await rejected(pending({ ...COLUMNS, id_admin: 2 }), '23503', 'id_admin')
+  })
+
+  it.each([
+    ['a token as it is mailed', 'q'.repeat(43)],
+    ['one character short', 'a'.repeat(63)],
+    ['one character long', 'a'.repeat(65)],
+    ['upper-case hex', 'A'.repeat(64)],
+    ['a letter that is not hex', `${'a'.repeat(63)}g`],
+    ['a digest after other text', `x${DIGEST}`],
+    ['nothing', '']
+  ])('stores a SHA-256 digest only, not %s', async (_what, digest) => {
+    await anAdmin()
+
+    await rejected(pending({ ...COLUMNS, token_digest: digest }), '23514', 'email_change_token_digest_sha256')
+  })
+
+  it('goes with its admin', async () => {
+    await anAdmin()
+    await accepted(pending())
+
+    await accepted(sql`DELETE FROM qpanel.admin`)
+
+    expect(await count('email_change')).toBe(0)
+  })
+
+  it('is written, replaced, read and removed by the app role, which cannot truncate it', async () => {
+    await anAdmin()
+
+    await accepted(pending(), app)
+    await accepted(sql`UPDATE qpanel.email_change SET new_email = 'other@example.com'`, app)
+    expect(await one(sql<{ new_email: string }>`SELECT new_email FROM qpanel.email_change`, app)).toEqual({
+      new_email: 'other@example.com'
+    })
+    await rejected(sql`TRUNCATE qpanel.email_change`, '42501', undefined, app)
+    await accepted(sql`DELETE FROM qpanel.email_change`, app)
+  })
+})
