@@ -54,7 +54,10 @@ function setup(overrides: Record<string, string | undefined> = {}) {
 const seed: KeygripInvocation = { command: 'keygrip', action: 'seed' }
 const rotate: KeygripInvocation = { command: 'keygrip', action: 'rotate' }
 const retire = (id: string): KeygripInvocation => ({ command: 'keygrip', action: 'retire', id })
-const RESTART = 'Restart every service so that it reads the new key set.'
+const status: KeygripInvocation = { command: 'keygrip', action: 'status' }
+const undo: KeygripInvocation = { command: 'keygrip', action: 'undo' }
+const rewrap: KeygripInvocation = { command: 'keygrip', action: 'rewrap' }
+const RELOAD = 'A service that watches the key set reloads it by itself: see "keygrip status", and restart one that does not.'
 
 describe('redisConfigFromEnv', () => {
   const env: NodeJS.ProcessEnv = {
@@ -174,7 +177,7 @@ describe('keygrip seed', () => {
 })
 
 describe('keygrip rotate', () => {
-  it('mints a new signer, goes to version 2, and says that the services must restart', async () => {
+  it('mints a new signer, goes to version 2, and says that the services reload it', async () => {
     const { run, read, out } = setup()
     await run(seed)
     out.length = 0
@@ -187,7 +190,7 @@ describe('keygrip rotate', () => {
     expect(out).toEqual([
       `Target: Redis namespace ${PREFIX}`,
       `Rotated the key set: version 2, fingerprint ${record.fp}.`,
-      RESTART
+      RELOAD
     ])
   })
 
@@ -214,7 +217,7 @@ describe('keygrip rotate', () => {
 })
 
 describe('keygrip retire', () => {
-  it('drops the named key, goes to the next version, and says that the services must restart', async () => {
+  it('drops the named key, goes to the next version, and says that the services reload it', async () => {
     const { run, read, out } = setup()
     await run(seed)
     await run(rotate)
@@ -225,7 +228,7 @@ describe('keygrip retire', () => {
     const record = await read()
     expect(record.version).toBe(3)
     expect(record.keys.map((key) => key.id)).toEqual(['k2'])
-    expect(out).toEqual([`Target: Redis namespace ${PREFIX}`, `Retired key k1: version 3, fingerprint ${record.fp}.`, RESTART])
+    expect(out).toEqual([`Target: Redis namespace ${PREFIX}`, `Retired key k1: version 3, fingerprint ${record.fp}.`, RELOAD])
   })
 
   it('refuses the key that signs, and a key that is not there, and changes nothing', async () => {
@@ -320,5 +323,172 @@ describe('keygrip, before it connects', () => {
     ).rejects.toThrow('connect ECONNREFUSED')
 
     expect(out).toEqual([`Target: Redis namespace ${PREFIX}`])
+  })
+})
+
+describe('keygrip undo', () => {
+  it('brings the previous signer back as the next version, keeps the newer key verifying, and says so', async () => {
+    const { run, read, out } = setup()
+    await run(seed)
+    await run(rotate)
+    const rotated = await read()
+    out.length = 0
+
+    await run(undo)
+
+    const record = await read()
+    expect(record.version).toBe(3)
+    expect(record.keys.map((key) => key.id)).toEqual(['k1', 'k2'])
+    expect(record.keys.map((key) => key.material)).toEqual([rotated.keys[1]?.material, rotated.keys[0]?.material])
+    expect(out).toEqual([
+      `Target: Redis namespace ${PREFIX}`,
+      `Brought the previous signing key back: version 3, fingerprint ${record.fp}.`,
+      'Key k2 signs no more and still verifies: no session ends. Retire it once it must not.',
+      RELOAD
+    ])
+  })
+
+  it('refuses a set of one key and a namespace never seeded, and changes nothing', async () => {
+    const { run, redis } = setup()
+    await expect(run(undo)).rejects.toMatchObject({ code: 'KEYGRIP_RECORD_MISSING' })
+    await run(seed)
+    const before = structuredClone(Object.fromEntries(redis.hashes))
+
+    await expect(run(undo)).rejects.toMatchObject({ code: 'KEYGRIP_NOTHING_TO_UNDO' })
+
+    expect(Object.fromEntries(redis.hashes)).toEqual(before)
+  })
+
+  it('refuses while another command holds the next version, and writes nothing', async () => {
+    const { run, redis } = setup()
+    await run(seed)
+    await run(rotate)
+    redis.strings.set(createKeyspace(PREFIX).keygripClaim(3), '1')
+    const before = structuredClone(Object.fromEntries(redis.hashes))
+
+    await expect(run(undo)).rejects.toMatchObject({ code: 'KEYGRIP_CONFLICT' })
+
+    expect(Object.fromEntries(redis.hashes)).toEqual(before)
+  })
+})
+
+describe('keygrip rewrap', () => {
+  const newKek = randomBytes(32)
+  const withNew = { KEYGRIP_KEK_NEW: newKek.toString('base64') }
+
+  it('wraps the same keys under the new KEK as the next version, and the old one opens it no more', async () => {
+    const { run, read, out, env } = setup()
+    await run(seed)
+    await run(rotate)
+    const before = await read()
+    out.length = 0
+
+    await run(rewrap, { ...env, ...withNew })
+
+    const record = await read(newKek)
+    expect(record).toEqual({ ...before, version: before.version + 1 })
+    await expect(read()).rejects.toMatchObject({ code: 'KEYGRIP_KEK_MISMATCH' })
+    expect(out).toEqual([
+      `Target: Redis namespace ${PREFIX}`,
+      `Wrapped the key set under the new KEK: version 3, fingerprint ${record.fp}.`,
+      'Now give every service the new value as KEYGRIP_KEK and restart it: a running one keeps its keys, and none starts with the old KEK.'
+    ])
+  })
+
+  it('registers both KEKs as secrets and prints neither, nor key material', async () => {
+    const { run, read, out, secrets, env, kek } = setup()
+    await run(seed)
+    secrets.length = 0
+
+    await run(rewrap, { ...env, ...withNew })
+
+    expect(secrets).toEqual([kek.toString('base64'), newKek.toString('base64'), PASSWORD])
+    const text = out.join('\n')
+    for (const value of [kek.toString('base64'), newKek.toString('base64'), PASSWORD]) expect(text).not.toContain(value)
+    for (const key of (await read(newKek)).keys) expect(text).not.toContain(key.material)
+  })
+
+  it.each([
+    [
+      'missing',
+      undefined,
+      "KEYGRIP_KEK_NEW is not set. Put it in this repo's env file (template: env.example) or export it, then run again."
+    ],
+    ['not 32 bytes of base64', 'c2hvcnQ=', 'KEYGRIP_KEK_NEW is not base64 of 32 bytes.']
+  ])('refuses a new KEK that is %s before it connects, and does not quote it', async (_label, value, message) => {
+    const { run, env, opened } = setup()
+
+    await expect(run(rewrap, { ...env, KEYGRIP_KEK_NEW: value })).rejects.toThrow(new Error(message))
+
+    expect(opened).toEqual([])
+  })
+
+  it('refuses the KEK the record is already under before it connects', async () => {
+    const { run, env, opened } = setup()
+
+    await expect(run(rewrap, { ...env, KEYGRIP_KEK_NEW: env.KEYGRIP_KEK })).rejects.toThrow(
+      new Error('KEYGRIP_KEK_NEW is the same key as KEYGRIP_KEK: there is nothing to wrap again.')
+    )
+
+    expect(opened).toEqual([])
+  })
+})
+
+describe('keygrip status', () => {
+  const holder = (service: string, instance: string, version: number, expiresAt = '2999-01-01T00:00:00.000Z') =>
+    JSON.stringify({ service, instance, version, seenAt: '2026-12-21T00:00:00.000Z', expiresAt })
+  const holders = createKeyspace(PREFIX).keygripHolders()
+
+  it('shows the version, the fingerprint and the number of keys, and changes nothing', async () => {
+    const { run, read, out, redis } = setup()
+    await run(seed)
+    await run(rotate)
+    const record = await read()
+    const before = structuredClone(Object.fromEntries(redis.hashes))
+    out.length = 0
+
+    await run(status)
+
+    expect(out).toEqual([
+      `Target: Redis namespace ${PREFIX}`,
+      `Key set: version 2, fingerprint ${record.fp}, 2 key(s).`,
+      'Holders: none has reported a version lately.'
+    ])
+    expect(Object.fromEntries(redis.hashes)).toEqual(before)
+  })
+
+  it('lists the watching services with the version each holds, the expired ones left out, and never a key', async () => {
+    const { run, read, out, redis, kek } = setup()
+    await run(seed)
+    await run(rotate)
+    await redis.hSet(holders, {
+      b: holder('refresh', 'b1', 1),
+      a: holder('logout', 'a1', 2),
+      c: holder('public', 'c1', 2),
+      gone: holder('public', 'dead', 2, '2000-01-01T00:00:00.000Z')
+    })
+    out.length = 0
+
+    await run(status)
+
+    expect(out.slice(2)).toEqual([
+      'Holders: 2 of 3 on version 2.',
+      '  logout (instance a1): version 2, seen 2026-12-21T00:00:00.000Z',
+      '  public (instance c1): version 2, seen 2026-12-21T00:00:00.000Z',
+      '  refresh (instance b1): version 1, seen 2026-12-21T00:00:00.000Z'
+    ])
+    const text = out.join('\n')
+    expect(text).not.toContain(kek.toString('base64'))
+    for (const key of (await read()).keys) expect(text).not.toContain(key.material)
+  })
+
+  it('refuses a KEK the record is not under, and a namespace never seeded', async () => {
+    const { run, env } = setup()
+    await expect(run(status)).rejects.toMatchObject({ code: 'KEYGRIP_RECORD_MISSING' })
+    await run(seed)
+
+    await expect(run(status, { ...env, KEYGRIP_KEK: randomBytes(32).toString('base64') })).rejects.toMatchObject({
+      code: 'KEYGRIP_KEK_MISMATCH'
+    })
   })
 })

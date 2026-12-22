@@ -11,6 +11,8 @@ import { openRedisTestRun, redisTestEnv, type RedisTestRun } from '../support/re
 // cluster client, the real record, the real wrapping). Every test has a namespace of its own, and the run deletes only the
 // keys it touched: the ACL of `qpanel_dev` has no SCAN, so nothing is ever swept.
 
+const RELOAD = 'A service that watches the key set reloads it by itself: see "keygrip status", and restart one that does not.'
+
 let run: RedisTestRun
 
 beforeAll(async () => {
@@ -63,7 +65,7 @@ describe('keygrip against the cluster', () => {
     })
     expect(record.version).toBe(1)
     expect(record.keys.map((entry) => entry.id)).toEqual(['k1'])
-    expect(Object.keys(await run.cluster.hGetAll(key)).sort()).toEqual(['fp', 'version', 'wrapped'])
+    expect(Object.keys(await run.cluster.hGetAll(key)).sort()).toEqual(['fp', 'issued', 'version', 'wrapped'])
     expect(JSON.stringify(seeded)).not.toContain(record.keys[0]?.material ?? '')
   })
 
@@ -112,10 +114,7 @@ describe('keygrip against the cluster', () => {
 
     const record = await read()
     expect(rotated.code).toBe(0)
-    expect(rotated.out.slice(1)).toEqual([
-      `Rotated the key set: version 2, fingerprint ${record.fp}.`,
-      'Restart every service so that it reads the new key set.'
-    ])
+    expect(rotated.out.slice(1)).toEqual([`Rotated the key set: version 2, fingerprint ${record.fp}.`, RELOAD])
     expect(record.version).toBe(2)
     expect(record.keys.map((entry) => entry.id)).toEqual(['k2', 'k1'])
     expect(record.keys[1]).toEqual(before.keys[0])
@@ -133,10 +132,7 @@ describe('keygrip against the cluster', () => {
     const record = await read()
     expect(current.err).toEqual(['The key that signs cannot be retired on its own: rotate first, then retire it.'])
     expect(unknown.err).toEqual(['No key in the current set has that id: nothing was retired.'])
-    expect(retired.out.slice(1)).toEqual([
-      `Retired key k1: version 3, fingerprint ${record.fp}.`,
-      'Restart every service so that it reads the new key set.'
-    ])
+    expect(retired.out.slice(1)).toEqual([`Retired key k1: version 3, fingerprint ${record.fp}.`, RELOAD])
     expect([current.code, unknown.code, retired.code]).toEqual([1, 1, 0])
     expect(record.version).toBe(3)
     expect(record.keys.map((entry) => entry.id)).toEqual(['k2'])
@@ -178,6 +174,62 @@ describe('keygrip against the cluster', () => {
     expect(err).toEqual(['KEYGRIP_KEK is not base64 of 32 bytes, or is not the key the Keygrip record was wrapped under.'])
     expect([...out, ...err].join('\n')).not.toContain(other)
     expect(await read()).toEqual(before)
+  })
+
+  it('undoes a rotation: the previous key signs again and the newer one still verifies', async () => {
+    const { cli, read } = world()
+    await cli('seed')
+    await cli('rotate')
+    const rotated = await read()
+
+    const undone = await cli('undo')
+
+    const record = await read()
+    expect(undone.code).toBe(0)
+    expect(record.version).toBe(3)
+    expect(record.keys.map((entry) => entry.id)).toEqual(['k1', 'k2'])
+    expect(record.keys.map((entry) => entry.material)).toEqual([rotated.keys[1]?.material, rotated.keys[0]?.material])
+  })
+
+  it('wraps the key set under a new KEK, which alone opens it, and leaves no claim behind', async () => {
+    const { env, kek, keys, cli, read } = world()
+    await cli('seed')
+    const before = await read()
+    const newKek = randomBytes(32)
+    env.KEYGRIP_KEK_NEW = newKek.toString('base64')
+
+    const { code, out } = await cli('rewrap')
+
+    expect(code).toBe(0)
+    expect(out.join('\n')).not.toContain(env.KEYGRIP_KEK_NEW)
+    expect(await readKeygrip(run.cluster, keys, newKek)).toEqual({ ...before, version: 2 })
+    await expect(readKeygrip(run.cluster, keys, kek)).rejects.toMatchObject({ code: 'KEYGRIP_KEK_MISMATCH' })
+    expect(await run.cluster.exists(keys.keygripClaim(2))).toBe(0)
+  })
+
+  it('shows the version, the fingerprint and the holders that watch the record', async () => {
+    const { keys, cli, read } = world()
+    await cli('seed')
+    const record = await read()
+    await run.cluster.hSet(keys.keygripHolders(), {
+      a: JSON.stringify({
+        service: 'logout',
+        instance: 'a1',
+        version: 1,
+        seenAt: '2026-12-21T00:00:00.000Z',
+        expiresAt: '2999-01-01T00:00:00.000Z'
+      })
+    })
+    await run.cluster.expire(keys.keygripHolders(), 3600)
+
+    const { code, out } = await cli('status')
+
+    expect(code).toBe(0)
+    expect(out.slice(1)).toEqual([
+      `Key set: version 1, fingerprint ${record.fp}, 1 key(s).`,
+      'Holders: 1 of 1 on version 1.',
+      '  logout (instance a1): version 1, seen 2026-12-21T00:00:00.000Z'
+    ])
   })
 
   it('keeps one namespace apart from another', async () => {

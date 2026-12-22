@@ -26,9 +26,13 @@ const VALID_LINES: string[][] = [
   ['migrate', 'status'],
   ['create', 'add-index'],
   ['master-key', 'mint', '--path', 'key.json'],
+  ['master-key', 'status', '--path', 'key.json'],
   ['master-key', 'rewrap', '--path', 'key.json'],
   ['master-key', 'retire', '1', '--path', 'key.json'],
   ['keygrip', 'seed'],
+  ['keygrip', 'status'],
+  ['keygrip', 'undo'],
+  ['keygrip', 'rewrap'],
   ['keygrip', 'retire', 'k1']
 ]
 

@@ -43,7 +43,7 @@ URL or a password. The bookkeeping tables are `qpanel.kysely_migration` and `qpa
 ### Infisical
 
 With the five `INFISICAL_*` settings of the workspace's `env.shared.example`, the commands that read a variable
-(`migrate`, `keygrip`, `master-key rewrap` and `retire`) first fill what is still unset from the self-hosted Infisical:
+(`migrate`, `keygrip`, `master-key status`, `rewrap` and `retire`) first fill what is still unset from the self-hosted Infisical:
 `DATABASE_MIGRATOR_URL`, `DATABASE_URL`, `KEYGRIP_KEK` and the `REDIS_*` names, from the folder `/shared`
 (`INFISICAL_SECRET_PATHS` names others). What is already set wins, the command prints the names it took, and a load that
 fails ends it before anything is touched. For `create`, `master-key mint` and `add-version` Infisical is never asked
@@ -63,7 +63,7 @@ credential for another repo, and the package is public, so the service installs 
 instead of cloning this repo, and builds the same schema the repo's own CI and production build: `sql/bootstrap.sql`, then every
 migration. No hand copy of a table.
 
-1. **A dev dependency** of the service: `"@axiumine/qpanel-db-setup": "^0.10.0"`. It pulls in
+1. **A dev dependency** of the service: `"@axiumine/qpanel-db-setup": "^0.11.0"`. It pulls in
    `@axiumine/qpanel-common`, which a service has anyway. A new migration reaches a service's CI only after a release of
    this package and a range bump, like `qpanel-common`.
 2. **The job** has a PostgreSQL 18.7 `services:` container and throwaway passwords (the superuser's, the migrator's, the app's), then,
@@ -146,6 +146,14 @@ second kept by a `BEFORE UPDATE` trigger. The tables follow the workspace's
 | `…20261130120000-create-server` | `server` (a machine of a datacenter, its name unique there ignoring case); `service` gains an optional `id_server` and `host` (`localhost`, IPv4 or IPv6, only with a server); server, host and port are unique together, `localhost` counting as `127.0.0.1` |
 | `…20261130200000-create-server-ssh-access` | `ssh_access` (where a server's SSH daemon answers: host, port, knock sequences, pause, open time, the SSH user of another server it is reached through), `ssh_user` (accounts, with the ways to log in) and `ssh_key` (keys, FIDO2 security keys and certified keys); their passwords, one-time seeds, private keys, passphrases and PINs are `secret` rows deleted with them |
 | `…20261201000000-ssh-login-per-way` | `ssh_login` (a way to log in of an SSH user: its place, its methods, and a password, a one-time code secret and notes of its own, ADR-043), filled from `ssh_user`, which loses `logins`, its two secrets and `notes`; the `secret` rows are not touched. Going back refuses while a user keeps two passwords or two one-time code secrets |
+| `…20261214000000-registrar-website-url-scheme` | a registrar's `website_url` must be an `http` or `https` address |
+| `…20261214000100-audit-secret-changes` | every secret created, replaced or removed leaves an `audit_event` row |
+| `…20261221000000-create-ssh-address` | `ssh_address`: the other addresses of a server with SSH access, eight at most, in order, each with a label, a host and a port |
+| `…20261221000100-create-ssh-host-key` | `ssh_host_key`: the public keys a server's SSH daemon identifies itself with, one line `<type> <base64>` each |
+| `…20261221000200-create-ssh-identity` | `ssh_identity`, a key that many SSH users share, with the rules and secrets of `ssh_key`, and `ssh_user_identity`, who uses it (an identity in use cannot be deleted) |
+| `…20261221000300-ssh-login-gssapi-hostbased` | `ssh_login.methods` also takes `gssapi-with-mic` and `hostbased`; going back refuses while a row uses one |
+| `…20261221000400-create-service-credential` | the enum `service_credential_kind` and `service_credential`: how to reach a service (panel, SFTP, FTP, API key), with an `url` without user name or password, a user name and a secret |
+| `…20261221000500-create-domain-reminder` | `domain_reminder`: the expiry reminders already mailed, one per domain, expiry date and threshold |
 
 A table that owns a secret (`db_account`, `app_database_user`) has an `AFTER DELETE` trigger that deletes its `secret` row, so a
 deleted account leaves no ciphertext behind. Foreign keys that point at a parent that owns its children cascade; every other one
@@ -156,17 +164,21 @@ restricts.
 Every `secret` row is encrypted in the application (ADR-007): AES-256-GCM per value, a data key per secret, that key wrapped by
 the **master key file** (`QPANEL_MASTER_KEY_PATH`, a ring of versions) and stamped with its `key_version`. These commands create
 the file, rotate it, and seed the Keygrip key set that signs the refresh cookie. They use `@axiumine/qpanel-common`
-for every cryptographic step (`^0.16.0`, installed from the registry like any consumer would); nothing here implements crypto.
+for every cryptographic step (`^0.17.3`, installed from the registry like any consumer would); nothing here implements crypto.
 
 ```bash
 yarn master-key mint --path <file>                  # a new ring: version 1, current. Refuses an existing file
 yarn master-key add-version --path <file>           # add the next version and make it current (rotation, step 1)
+yarn master-key status [--test] --path <file>       # the file's versions and the secrets on each; changes nothing
 yarn master-key rewrap [--test] --path <file>       # re-wrap every secret not on the current version (step 2)
 yarn master-key retire <version> [--test] --path <file>   # drop a version nothing uses (step 3)
 
 yarn keygrip seed                                    # first deploy: create the key set in Redis. Refuses when one exists
 yarn keygrip rotate                                  # a new signing key in front, the old ones behind it
 yarn keygrip retire <id>                             # drop one key that no longer signs, e.g. k1
+yarn keygrip status                                  # version, fingerprint, who holds which version; changes nothing
+yarn keygrip undo                                    # after a rotate: the previous key signs again
+yarn keygrip rewrap                                  # the same keys under a new KEK (KEYGRIP_KEK_NEW)
 ```
 
 Exit codes as the migration commands: `0` done, `1` the command failed, `2` a usage error. No command prints a key, a KEK, a
@@ -204,6 +216,10 @@ above reserves for DDL. The reasons:
   (`Refusing to run as "…": the master-key commands run only as a qpanel_<env>_app role.`), so a migrator or a superuser URL
   in `DATABASE_URL` does nothing. `mint`, `add-version` and the Keygrip commands touch no database.
 
+`master-key status` is the one to run before and after a step: it reads the file and counts the secrets on each key
+version, and prints the current version, the versions in the file and how many secrets still wait for a `rewrap`. It writes
+nothing. It exits `1` when a secret is on a version the file does not have: that file cannot open it.
+
 ### Rotating the master key, step by step
 
 1. **`master-key add-version --path <file>`** on the host that holds the file. Version N+1 becomes the current one; the old
@@ -240,13 +256,50 @@ How `rewrap` works, and why it is safe to stop and repeat:
 - ⚠️ The plaintext of a secret exists in this process for the moment of the check and nowhere else: it is never stored,
   printed, logged or put in an error. Run it from a host that is allowed to hold the master key file anyway.
 
-### The Keygrip key set (first deploy)
+### The Keygrip key set
 
 `keygrip seed` creates the record that signs the refresh-token cookie (the `<REDIS_KEY>keygrip` hash in the cluster): version 1
 with one key, `k1`, wrapped under `KEYGRIP_KEK`. Run it **once per environment, at the first deploy, before any service starts**.
 It refuses when a record exists. `rotate` puts a new key in front and keeps the old ones behind it (cookies signed by an old key
-still verify); `retire <id>` drops a key that no longer signs, and refuses the one that does. After `rotate` and `retire`
-**restart every service** so that it reads the new set (the commands say so).
+still verify); `retire <id>` drops a key that no longer signs, and refuses the one that does. Key ids are `k1`, then one
+higher at each rotation.
+
+Every change writes the record as the next version, and two commands at once cannot both write it: the loser is refused
+(`Another command is changing the Keygrip key set`), and nothing is half-written. A service that watches the record (`watchKeygrip` of
+`@axiumine/qpanel-common`) reads a new version within 10 seconds and keeps a new signing key for verification
+only for 60 seconds, so that every service holds it before any signs with it: **no restart is needed after `rotate`,
+`retire` or `undo`**. A service that does not watch reads the set at its start: restart it.
+
+`keygrip status` shows the version, the fingerprint, the number of keys and, for every watching service, the version it
+holds (`Holders: 3 of 3 on version 4.`). It changes nothing, and it proves that `KEYGRIP_KEK` opens the record. A service
+that is down, or that does not watch, is not listed.
+
+#### Undoing a rotation
+
+`keygrip undo` makes the previous signing key the signer again. **The newer key stays in the set, for verification**, so
+no session ends, whatever order the services take the change in. It is safe while the services run:
+
+1. `keygrip undo`. It names the key it demoted.
+2. `keygrip status` until every holder is on the new version (seconds). Restart a service that stays behind.
+3. When the newer key must not be trusted any more (it leaked, or it is not wanted), `keygrip retire <its id>`. From then on
+   a cookie it signed is refused and that browser logs in again. Do this only after step 2: a service that has not taken the
+   undo still signs with that key.
+
+A second `undo` swaps the two back. A key that was retired does not come back.
+
+#### Changing `KEYGRIP_KEK`
+
+`keygrip rewrap` wraps the same keys under a new KEK, so no session ends. It reads the current KEK from `KEYGRIP_KEK` and
+the new one from `KEYGRIP_KEK_NEW`, both from the environment, never from the command line.
+
+1. Make the new value (`openssl rand -base64 32`) where only its owner reads it. Check `keygrip status` first.
+2. With both variables set, `keygrip rewrap`. A running service keeps the keys it holds; it cannot read the new record, and
+   says so at every poll until it is restarted.
+3. **At once**, set `KEYGRIP_KEK` to the new value in the environment of every service that reads it and restart them one at a
+   time (logout, then refresh, then public). ⚠️ From step 2 until then a service that restarts with the old KEK does not start.
+4. `keygrip status`: every holder on the new version. ⚠️ **No `rotate`, `retire` or `undo` before that**: a service still on
+   the old KEK could not read the change and would refuse the cookies of the others.
+5. Remove `KEYGRIP_KEK_NEW`, and keep the old KEK only as long as a backup of the Redis record may be restored.
 
 They read the variables `@axiumine/koa-utils`' Redis client reads: `REDIS_IS_CLUSTER=1` (a cluster only), `REDIS_DB1..3_HOST` /
 `_PORT`, `REDIS_USERNAME`, `REDIS_PASSWORD`, `REDIS_KEY` (the user plus a colon, `qpanel_dev:`), plus `KEYGRIP_KEK`. These come

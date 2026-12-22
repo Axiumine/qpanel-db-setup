@@ -319,7 +319,7 @@ describe('main master-key mint and add-version', () => {
   })
 })
 
-describe('main master-key rewrap and retire, before any database', () => {
+describe('main master-key status, rewrap and retire, before any database', () => {
   let root: string
 
   beforeAll(() => {
@@ -337,19 +337,21 @@ describe('main master-key rewrap and retire, before any database', () => {
     return path
   }
 
-  it('stops rewrap on a ring it cannot read before it looks for a database', async () => {
-    const { code, out, err } = await run(['master-key', 'rewrap', '--test', '--path', join(root, 'missing.json')])
+  it.each(['status', 'rewrap'])('stops %s on a ring it cannot read before it looks for a database', async (action) => {
+    const { code, out, err } = await run(['master-key', action, '--test', '--path', join(root, 'missing.json')])
 
     expect({ code, out, err }).toEqual({ code: 1, out: [], err: ['Master key file cannot be read'] })
   })
 
   it.each([
-    ['main', [], 'DATABASE_URL'],
-    ['test', ['--test'], 'DATABASE_URL_TEST']
-  ])('names the variable of the %s database when rewrap has none, and prints no target', async (_label, flags, key) => {
-    const path = ring('rewrap-novar.json', [1, 2], 2)
+    ['rewrap', 'main', [], 'DATABASE_URL'],
+    ['rewrap', 'test', ['--test'], 'DATABASE_URL_TEST'],
+    ['status', 'main', [], 'DATABASE_URL'],
+    ['status', 'test', ['--test'], 'DATABASE_URL_TEST']
+  ])('%s names the variable of the %s database when it has none, and prints no target', async (action, _label, flags, key) => {
+    const path = ring('novar.json', [1, 2], 2)
 
-    const { code, out, err } = await run(['master-key', 'rewrap', ...flags, '--path', path], {
+    const { code, out, err } = await run(['master-key', action, ...flags, '--path', path], {
       DATABASE_MIGRATOR_URL: 'postgresql://not-used',
       DATABASE_MIGRATOR_URL_TEST: 'postgresql://not-used'
     })
@@ -388,6 +390,7 @@ describe('main master-key rewrap and retire, before any database', () => {
   })
 
   it.each([
+    ['status', ['master-key', 'status']],
     ['rewrap', ['master-key', 'rewrap']],
     ['retire', ['master-key', 'retire', '1']]
   ])(
@@ -458,7 +461,7 @@ describe('main keygrip', () => {
     expect(retired.out).toEqual([
       `Target: Redis namespace ${prefix}`,
       `Retired key k1: version 3, fingerprint ${record.fp}.`,
-      'Restart every service so that it reads the new key set.'
+      'A service that watches the key set reloads it by itself: see "keygrip status", and restart one that does not.'
     ])
     expect([seeded.err, rotated.err, retired.err]).toEqual([[], [], []])
     expect(redis.closed).toBe(3)
