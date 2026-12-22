@@ -21,6 +21,7 @@ import {
   MASTER_KEY_FILE_MODE,
   nodeFileOps,
   replaceFile,
+  withFileLock,
   writeNewFile
 } from '../../src/masterKeyFile.mts'
 
@@ -275,5 +276,48 @@ describe('replaceFile', () => {
 
     expect(readFileSync(path, 'utf8')).toBe('new')
     expect(readdirSync(dir)).toEqual(['key.json'])
+  })
+})
+
+describe('withFileLock', () => {
+  it('opens <path>.lock exclusively with mode 0600, closes it, runs the change, then removes it', async () => {
+    const path = join(dir, 'key.json')
+    const spy = spyOps()
+
+    const answer = await withFileLock(path, () => Promise.resolve(readdirSync(dir)), spy.ops)
+
+    expect(answer).toEqual(['key.json.lock'])
+    expect(spy.opened).toEqual([{ path: `${path}.lock`, flags: 'wx', mode: 0o600 }])
+    expect(spy.calls).toEqual(['close'])
+    expect(spy.unlinked).toEqual([`${path}.lock`])
+    expect(readdirSync(dir)).toEqual([])
+  })
+
+  it('removes the lock when the change fails, and passes its error on', async () => {
+    const failure = new Error('no')
+
+    await expect(withFileLock(join(dir, 'key.json'), () => Promise.reject(failure))).rejects.toBe(failure)
+
+    expect(readdirSync(dir)).toEqual([])
+  })
+
+  it('passes on any other error of the open as it is, without running the change or removing a file', async () => {
+    const failure = Object.assign(new Error('denied'), { code: 'EACCES' })
+    const spy = spyOps()
+    let ran = false
+
+    await expect(
+      withFileLock(
+        join(dir, 'key.json'),
+        () => {
+          ran = true
+          return Promise.resolve()
+        },
+        { ...spy.ops, open: () => Promise.reject(failure) }
+      )
+    ).rejects.toBe(failure)
+
+    expect(ran).toBe(false)
+    expect(spy.unlinked).toEqual([])
   })
 })

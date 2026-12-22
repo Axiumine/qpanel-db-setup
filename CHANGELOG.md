@@ -23,6 +23,13 @@ A new migration is a change to every service that installs the package: it reach
 
 - Repo plumbing, **ships no change to the installed package's behaviour**: the CodeQL actions of the workflows are on 4.39.7.
 
+### Fixed
+
+- `master-key retire` could write over a key that `master-key add-version` had added while `retire` was waiting for the
+  database, and two `add-version` runs could do the same to each other: the key was gone and the secrets wrapped under it
+  could not be opened. Both now hold `<file>.lock` from the read of the key file to its rename. A lock left by a killed
+  command is refused, never removed: README, "The master key file".
+
 ## [0.11.0] - 2026-12-21
 
 Needs `@axiumine/qpanel-common` `^0.17.3`.
