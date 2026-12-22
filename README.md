@@ -165,7 +165,7 @@ restricts.
 Every `secret` row is encrypted in the application (ADR-007): AES-256-GCM per value, a data key per secret, that key wrapped by
 the **master key file** (`QPANEL_MASTER_KEY_PATH`, a ring of versions) and stamped with its `key_version`. These commands create
 the file, rotate it, and seed the Keygrip key set that signs the refresh cookie. They use `@axiumine/qpanel-common`
-for every cryptographic step (`^0.17.3`, installed from the registry like any consumer would); nothing here implements crypto.
+for every cryptographic step (`^0.18.1`, installed from the registry like any consumer would); nothing here implements crypto.
 
 ```bash
 yarn master-key mint --path <file>                  # a new ring: version 1, current. Refuses an existing file
