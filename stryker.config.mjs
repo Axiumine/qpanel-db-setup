@@ -24,8 +24,8 @@ export default {
    */
   concurrency: 1,
   timeoutMS: 120000,
-  // Mutation score is a push gate: `break` fails the run (exit 1) below this score, which is what
-  // .githooks/pre-push keys off. Never lower it to make a run pass: add the missing assertion.
+  // Mutation score is a release gate: `break` fails the run (exit 1) below this score, which is what
+  // the mutation job of a `v*` tag keys off. Never lower it to make a run pass: add the missing assertion.
   thresholds: { high: 100, low: 95, break: 100 },
   /**
    * Copied into the sandbox for no reason, or worse. Stryker's always-ignored list covers only
