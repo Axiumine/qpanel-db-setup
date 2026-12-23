@@ -436,6 +436,31 @@ describe('the migrations, one at a time, against a real PostgreSQL', () => {
     await succeeds(migrator.migrateToLatest())
   })
 
+  it('server-ip-addresses leaves the servers that exist, with empty lists going up and whole going back', async () => {
+    const before = '20261222120000-create-email-change'
+    await succeeds(migrator.migrateTo(before))
+    await sql`
+      WITH center AS (INSERT INTO qpanel.datacenter (name) VALUES ('addresses') RETURNING id)
+      INSERT INTO qpanel.server (id_datacenter, name) SELECT id, 'web1' FROM center
+    `.execute(db)
+
+    await succeeds(migrator.migrateTo('20261223000000-server-ip-addresses'))
+    expect(
+      (
+        await sql`SELECT name, public_ipv4::text, public_ipv6::text, private_ipv4::text, private_ipv6::text FROM qpanel.server`.execute(
+          db
+        )
+      ).rows
+    ).toEqual([{ name: 'web1', public_ipv4: '{}', public_ipv6: '{}', private_ipv4: '{}', private_ipv6: '{}' }])
+    await sql`UPDATE qpanel.server SET public_ipv4 = '{192.0.2.1}', private_ipv6 = '{fd00::1}'`.execute(db)
+
+    await succeeds(migrator.migrateTo(before))
+    expect((await sql`SELECT name FROM qpanel.server`.execute(db)).rows).toEqual([{ name: 'web1' }])
+
+    await revertAll(migrator)
+    await succeeds(migrator.migrateToLatest())
+  })
+
   it('records every applied migration in qpanel.kysely_migration, and nothing else is a bookkeeping table', async () => {
     const names = (await migrator.getMigrations()).map((migration) => migration.name)
     const { rows } = await sql<{ name: string }>`SELECT name FROM qpanel.kysely_migration ORDER BY name`.execute(db)

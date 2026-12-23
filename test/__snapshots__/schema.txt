@@ -178,6 +178,10 @@ column server.id: uuid, not null, default uuidv7()
 column server.id_datacenter: uuid, not null
 column server.name: citext, not null
 column server.notes: text, null
+column server.private_ipv4: inet[], not null, default '{}'::inet[]
+column server.private_ipv6: inet[], not null, default '{}'::inet[]
+column server.public_ipv4: inet[], not null, default '{}'::inet[]
+column server.public_ipv6: inet[], not null, default '{}'::inet[]
 column server.updated_at: timestamp with time zone, not null, default now()
 column service.created_at: timestamp with time zone, not null, default now()
 column service.host: text, null
@@ -341,6 +345,10 @@ constraint secret.secret_pkey: PRIMARY KEY (id)
 constraint server.id_datacenter: FOREIGN KEY (id_datacenter) REFERENCES datacenter(id) ON DELETE RESTRICT
 constraint server.server_id_datacenter_name_unique: UNIQUE (id_datacenter, name)
 constraint server.server_pkey: PRIMARY KEY (id)
+constraint server.server_private_ipv4: CHECK (((COALESCE(array_ndims(private_ipv4), 1) = 1) AND (cardinality(private_ipv4) <= 32) AND (array_position(private_ipv4, NULL::inet) IS NULL) AND ('0.0.0.0/0'::inet >>= ALL (private_ipv4)) AND (strpos(array_to_string(private_ipv4, ','::text), '/'::text) = 0)))
+constraint server.server_private_ipv6: CHECK (((COALESCE(array_ndims(private_ipv6), 1) = 1) AND (cardinality(private_ipv6) <= 32) AND (array_position(private_ipv6, NULL::inet) IS NULL) AND ('::/0'::inet >>= ALL (private_ipv6)) AND (strpos(array_to_string(private_ipv6, ','::text), '/'::text) = 0)))
+constraint server.server_public_ipv4: CHECK (((COALESCE(array_ndims(public_ipv4), 1) = 1) AND (cardinality(public_ipv4) <= 32) AND (array_position(public_ipv4, NULL::inet) IS NULL) AND ('0.0.0.0/0'::inet >>= ALL (public_ipv4)) AND (strpos(array_to_string(public_ipv4, ','::text), '/'::text) = 0)))
+constraint server.server_public_ipv6: CHECK (((COALESCE(array_ndims(public_ipv6), 1) = 1) AND (cardinality(public_ipv6) <= 32) AND (array_position(public_ipv6, NULL::inet) IS NULL) AND ('::/0'::inet >>= ALL (public_ipv6)) AND (strpos(array_to_string(public_ipv6, ','::text), '/'::text) = 0)))
 constraint service.id_server: FOREIGN KEY (id_server) REFERENCES server(id) ON DELETE RESTRICT
 constraint service.id_subdomain: FOREIGN KEY (id_subdomain) REFERENCES subdomain(id) ON DELETE CASCADE
 constraint service.service_billing_all_or_none: CHECK ((num_nulls(price_cents, invoice_frequency, payment_terms_days) = ANY (ARRAY[0, 3])))

@@ -904,6 +904,55 @@ describe('server, and where a service runs', () => {
     await accepted(sql`DELETE FROM qpanel.datacenter WHERE id = ${center}`)
   })
 
+  const addressLists = sql<Record<'public_ipv4' | 'public_ipv6' | 'private_ipv4' | 'private_ipv6', string>>`
+    SELECT public_ipv4::text, public_ipv6::text, private_ipv4::text, private_ipv6::text FROM qpanel.server`
+
+  it('has lists of public and private addresses, empty by default, written in canonical form, that servers can share', async () => {
+    const center = await datacenter()
+    await server(center, 'web1')
+
+    expect(await one(addressLists)).toEqual({ public_ipv4: '{}', public_ipv6: '{}', private_ipv4: '{}', private_ipv6: '{}' })
+    await accepted(sql`
+      UPDATE qpanel.server SET public_ipv4 = '{203.0.113.5,203.0.113.6}', public_ipv6 = '{2001:0DB8:0000::0005}',
+        private_ipv4 = '{10.0.0.5}', private_ipv6 = '{fd00::1,fd00::2}'`)
+    expect(await one(addressLists)).toEqual({
+      public_ipv4: '{203.0.113.5,203.0.113.6}',
+      public_ipv6: '{2001:db8::5}',
+      private_ipv4: '{10.0.0.5}',
+      private_ipv6: '{fd00::1,fd00::2}'
+    })
+    await accepted(
+      sql`INSERT INTO qpanel.server (id_datacenter, name, public_ipv4, private_ipv4) VALUES (${center}, 'web2', '{203.0.113.5}', '{10.0.0.5}')`,
+      app
+    )
+  })
+
+  const FAMILIES = [
+    ['public_ipv4', '10.0.0.1', '2001:db8::5', '10.0.0.0/8'],
+    ['public_ipv6', 'fd00::1', '10.0.0.1', '2001:db8::/64'],
+    ['private_ipv4', '10.0.0.1', 'fd00::1', '192.168.0.0/16'],
+    ['private_ipv6', 'fd00::1', '192.168.0.1', 'fd00::/8']
+  ] as const
+
+  it.each(FAMILIES)('refuses in %s another family, a network, a NULL, two dimensions and no address', async (column, ...of) => {
+    const [address, other, network] = of
+    await server(await datacenter())
+    const set = (addresses: string) => sql`UPDATE qpanel.server SET ${sql.ref(column)} = ${addresses}`
+
+    for (const bad of [`{${address},${other}}`, `{${network}}`, `{${address},NULL}`, `{{${address}},{${address}}}`])
+      await rejected(set(bad), '23514', `server_${column}`)
+    await rejected(set('{db1.example.test}'), '22P02')
+  })
+
+  it.each(FAMILIES)('takes 32 addresses in %s and no more', async (column, address) => {
+    await server(await datacenter())
+    const set = (count: number) =>
+      sql`UPDATE qpanel.server SET ${sql.ref(column)} = array_fill(${address}::inet, ARRAY[${sql.lit(count)}])`
+
+    await accepted(set(32))
+    await rejected(set(33), '23514', `server_${column}`)
+  })
+
   it('keeps a server a service runs on, and lets it go once the service is gone', async () => {
     const subdomainId = await placed()
     const serverId = await server(await datacenter())
