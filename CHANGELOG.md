@@ -10,6 +10,12 @@ A new migration is a change to every service that installs the package: it reach
 
 ## [Unreleased]
 
+### Added
+
+- Migration `server-hardware-and-iso-images`: `server` gains the optional `cpu_count`, `ram_gb`, `monthly_price_cents`,
+  `renewal_months` (1, 2, 4, 6, 12, 24, 36 or 48) and `id_iso_image`; the new tables `server_disk` (a server's disks, in
+  order) and `iso_image` (names and pictures a server can point to). Reverting it drops them and what they hold.
+
 ## [0.14.0] - 2026-12-23
 
 Released by pushing the tag `v0.14.0`.
