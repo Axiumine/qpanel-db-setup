@@ -157,7 +157,7 @@ second kept by a `BEFORE UPDATE` trigger. The tables follow the workspace's
 | `…20261221000500-create-domain-reminder` | `domain_reminder`: the expiry reminders already mailed, one per domain, expiry date and threshold |
 | `…20261222000000-service-url-version-repository` | `service` gains an optional `url` (`http` or `https`, no user name or password), `version` (1 to 100 characters, no control character) and `repository_url` (`http`, `https`, `ssh` without a password, or `git@host:path`); an address has at most 2048 characters |
 | `…20261222120000-create-email-change` | `email_change`: the pending change of the admin's email, one row at most: the SHA-256 of the mailed token, the old and the new address, what the `admin` row was at the request, and when it expires. It goes with its admin |
-| `…20261223000000-server-ip-addresses` | `server` gains `public_ipv4`, `public_ipv6`, `private_ipv4` and `private_ipv6`, `inet[]` lists, empty by default, 32 addresses each at most, each one host of its family, not unique between servers |
+| `…20261223000000-server-ip-addresses` | `server` gains `public_ipv4`, `public_ipv6`, `private_ipv4`, `private_ipv6` and `floating_ips`, `inet[]` lists, empty by default, 32 addresses each at most, each entry one host (of the column's family; either one for `floating_ips`), not unique between servers |
 
 A table that owns a secret (`db_account`, `app_database_user`) has an `AFTER DELETE` trigger that deletes its `secret` row, so a
 deleted account leaves no ciphertext behind. Foreign keys that point at a parent that owns its children cascade; every other one

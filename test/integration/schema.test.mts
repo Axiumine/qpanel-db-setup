@@ -904,22 +904,29 @@ describe('server, and where a service runs', () => {
     await accepted(sql`DELETE FROM qpanel.datacenter WHERE id = ${center}`)
   })
 
-  const addressLists = sql<Record<'public_ipv4' | 'public_ipv6' | 'private_ipv4' | 'private_ipv6', string>>`
-    SELECT public_ipv4::text, public_ipv6::text, private_ipv4::text, private_ipv6::text FROM qpanel.server`
+  const addressLists = sql<Record<'public_ipv4' | 'public_ipv6' | 'private_ipv4' | 'private_ipv6' | 'floating_ips', string>>`
+    SELECT public_ipv4::text, public_ipv6::text, private_ipv4::text, private_ipv6::text, floating_ips::text FROM qpanel.server`
 
-  it('has lists of public and private addresses, empty by default, written in canonical form, that servers can share', async () => {
+  it('has lists of public, private and floating addresses, empty by default, written in canonical form, that servers can share', async () => {
     const center = await datacenter()
     await server(center, 'web1')
 
-    expect(await one(addressLists)).toEqual({ public_ipv4: '{}', public_ipv6: '{}', private_ipv4: '{}', private_ipv6: '{}' })
+    expect(await one(addressLists)).toEqual({
+      public_ipv4: '{}',
+      public_ipv6: '{}',
+      private_ipv4: '{}',
+      private_ipv6: '{}',
+      floating_ips: '{}'
+    })
     await accepted(sql`
       UPDATE qpanel.server SET public_ipv4 = '{203.0.113.5,203.0.113.6}', public_ipv6 = '{2001:0DB8:0000::0005}',
-        private_ipv4 = '{10.0.0.5}', private_ipv6 = '{fd00::1,fd00::2}'`)
+        private_ipv4 = '{10.0.0.5}', private_ipv6 = '{fd00::1,fd00::2}', floating_ips = '{203.0.113.9,2001:0DB8::9}'`)
     expect(await one(addressLists)).toEqual({
       public_ipv4: '{203.0.113.5,203.0.113.6}',
       public_ipv6: '{2001:db8::5}',
       private_ipv4: '{10.0.0.5}',
-      private_ipv6: '{fd00::1,fd00::2}'
+      private_ipv6: '{fd00::1,fd00::2}',
+      floating_ips: '{203.0.113.9,2001:db8::9}'
     })
     await accepted(
       sql`INSERT INTO qpanel.server (id_datacenter, name, public_ipv4, private_ipv4) VALUES (${center}, 'web2', '{203.0.113.5}', '{10.0.0.5}')`,
@@ -942,6 +949,20 @@ describe('server, and where a service runs', () => {
     for (const bad of [`{${address},${other}}`, `{${network}}`, `{${address},NULL}`, `{{${address}},{${address}}}`])
       await rejected(set(bad), '23514', `server_${column}`)
     await rejected(set('{db1.example.test}'), '22P02')
+  })
+
+  it('takes either family in the floating list, but no network, NULL, second dimension or other text, and 32 at most', async () => {
+    await server(await datacenter())
+    const set = (addresses: string) => sql`UPDATE qpanel.server SET floating_ips = ${addresses}`
+    const many = (count: number) =>
+      sql`UPDATE qpanel.server SET floating_ips = array_fill('fd00::1'::inet, ARRAY[${sql.lit(count)}])`
+
+    await accepted(set('{fd00::1,10.0.0.1}'))
+    for (const bad of ['{10.0.0.0/8}', '{fd00::/8}', '{10.0.0.1,NULL}', '{{10.0.0.1},{10.0.0.1}}'])
+      await rejected(set(bad), '23514', 'server_floating_ips')
+    await rejected(set('{db1.example.test}'), '22P02')
+    await accepted(many(32))
+    await rejected(many(33), '23514', 'server_floating_ips')
   })
 
   it.each(FAMILIES)('takes 32 addresses in %s and no more', async (column, address) => {

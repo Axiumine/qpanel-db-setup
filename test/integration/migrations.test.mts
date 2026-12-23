@@ -447,12 +447,16 @@ describe('the migrations, one at a time, against a real PostgreSQL', () => {
     await succeeds(migrator.migrateTo('20261223000000-server-ip-addresses'))
     expect(
       (
-        await sql`SELECT name, public_ipv4::text, public_ipv6::text, private_ipv4::text, private_ipv6::text FROM qpanel.server`.execute(
+        await sql`SELECT name, public_ipv4::text, public_ipv6::text, private_ipv4::text, private_ipv6::text, floating_ips::text FROM qpanel.server`.execute(
           db
         )
       ).rows
-    ).toEqual([{ name: 'web1', public_ipv4: '{}', public_ipv6: '{}', private_ipv4: '{}', private_ipv6: '{}' }])
-    await sql`UPDATE qpanel.server SET public_ipv4 = '{192.0.2.1}', private_ipv6 = '{fd00::1}'`.execute(db)
+    ).toEqual([
+      { name: 'web1', public_ipv4: '{}', public_ipv6: '{}', private_ipv4: '{}', private_ipv6: '{}', floating_ips: '{}' }
+    ])
+    await sql`UPDATE qpanel.server SET public_ipv4 = '{192.0.2.1}', private_ipv6 = '{fd00::1}', floating_ips = '{192.0.2.9}'`.execute(
+      db
+    )
 
     await succeeds(migrator.migrateTo(before))
     expect((await sql`SELECT name FROM qpanel.server`.execute(db)).rows).toEqual([{ name: 'web1' }])

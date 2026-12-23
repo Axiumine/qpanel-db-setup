@@ -174,6 +174,7 @@ column secret.updated_at: timestamp with time zone, not null, default now()
 column secret.value_changed_at: timestamp with time zone, not null, default now()
 column secret.wrapped_dek: bytea, not null
 column server.created_at: timestamp with time zone, not null, default now()
+column server.floating_ips: inet[], not null, default '{}'::inet[]
 column server.id: uuid, not null, default uuidv7()
 column server.id_datacenter: uuid, not null
 column server.name: citext, not null
@@ -343,6 +344,7 @@ constraint registrar.registrar_pkey: PRIMARY KEY (id)
 constraint registrar.registrar_website_url_scheme: CHECK ((website_url ~* '^https?://.'::text))
 constraint secret.secret_pkey: PRIMARY KEY (id)
 constraint server.id_datacenter: FOREIGN KEY (id_datacenter) REFERENCES datacenter(id) ON DELETE RESTRICT
+constraint server.server_floating_ips: CHECK (((COALESCE(array_ndims(floating_ips), 1) = 1) AND (cardinality(floating_ips) <= 32) AND (array_position(floating_ips, NULL::inet) IS NULL) AND (strpos(array_to_string(floating_ips, ','::text), '/'::text) = 0)))
 constraint server.server_id_datacenter_name_unique: UNIQUE (id_datacenter, name)
 constraint server.server_pkey: PRIMARY KEY (id)
 constraint server.server_private_ipv4: CHECK (((COALESCE(array_ndims(private_ipv4), 1) = 1) AND (cardinality(private_ipv4) <= 32) AND (array_position(private_ipv4, NULL::inet) IS NULL) AND ('0.0.0.0/0'::inet >>= ALL (private_ipv4)) AND (strpos(array_to_string(private_ipv4, ','::text), '/'::text) = 0)))
