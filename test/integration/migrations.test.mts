@@ -219,7 +219,7 @@ describe('the migrations, one at a time, against a real PostgreSQL', () => {
     const before = '20261130200000-create-server-ssh-access'
     await succeeds(migrator.migrateTo(before))
     const { rows: servers } = await sql<{ id: string }>`
-      WITH center AS (INSERT INTO qpanel.datacenter (name) VALUES ('home') RETURNING id)
+      WITH center AS (INSERT INTO qpanel.datacenter (name, region) VALUES ('home', 'rack 1') RETURNING id)
       INSERT INTO qpanel.server (id_datacenter, name) SELECT id, 'web1' FROM center RETURNING id
     `.execute(db)
     const secret = async (byte: number): Promise<string> => {
@@ -336,7 +336,7 @@ describe('the migrations, one at a time, against a real PostgreSQL', () => {
     const after = '20261221000300-ssh-login-gssapi-hostbased'
     await succeeds(migrator.migrateTo(after))
     await sql`
-      WITH center AS (INSERT INTO qpanel.datacenter (name) VALUES ('gssapi') RETURNING id),
+      WITH center AS (INSERT INTO qpanel.datacenter (name, region) VALUES ('gssapi', 'rack 1') RETURNING id),
            machine AS (INSERT INTO qpanel.server (id_datacenter, name) SELECT id, 'web1' FROM center RETURNING id)
       INSERT INTO qpanel.ssh_user (id_server, username) SELECT id, 'ada' FROM machine
     `.execute(db)
@@ -378,7 +378,7 @@ describe('the migrations, one at a time, against a real PostgreSQL', () => {
     }
     const kept = await secret()
     await sql`
-      WITH center AS (INSERT INTO qpanel.datacenter (name) VALUES ('owners') RETURNING id),
+      WITH center AS (INSERT INTO qpanel.datacenter (name, region) VALUES ('owners', 'rack 1') RETURNING id),
            machine AS (INSERT INTO qpanel.server (id_datacenter, name) SELECT id, 'web1' FROM center RETURNING id),
            account AS (INSERT INTO qpanel.ssh_user (id_server, username) SELECT id, 'ada' FROM machine RETURNING id),
            identity AS (INSERT INTO qpanel.ssh_identity (kind, label, id_private_key_secret)
@@ -460,6 +460,30 @@ describe('the migrations, one at a time, against a real PostgreSQL', () => {
 
     await succeeds(migrator.migrateTo(before))
     expect((await sql`SELECT name FROM qpanel.server`.execute(db)).rows).toEqual([{ name: 'web1' }])
+
+    await revertAll(migrator)
+    await succeeds(migrator.migrateToLatest())
+  })
+
+  it('datacenter-geo-region keeps a datacenter with no region, and asks it for one the next time it is saved', async () => {
+    const before = '20261222120000-create-email-change'
+    await succeeds(migrator.migrateTo(before))
+    await sql`INSERT INTO qpanel.datacenter (name) VALUES ('nowhere')`.execute(db)
+
+    await succeeds(migrator.migrateTo('20261223123000-datacenter-geo-region'))
+    expect((await sql`SELECT name, region, geo_region FROM qpanel.datacenter`.execute(db)).rows).toEqual([
+      { name: 'nowhere', region: null, geo_region: null }
+    ])
+    await expect(sql`UPDATE qpanel.datacenter SET notes = 'x'`.execute(db)).rejects.toMatchObject({
+      code: '23514',
+      constraint: 'datacenter_region_required'
+    })
+    await sql`UPDATE qpanel.datacenter SET notes = 'x', region = 'rack 1'`.execute(db)
+
+    await succeeds(migrator.migrateTo(before))
+    expect((await sql`SELECT name, region, notes FROM qpanel.datacenter`.execute(db)).rows).toEqual([
+      { name: 'nowhere', region: 'rack 1', notes: 'x' }
+    ])
 
     await revertAll(migrator)
     await succeeds(migrator.migrateToLatest())
