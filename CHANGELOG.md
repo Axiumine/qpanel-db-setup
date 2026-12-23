@@ -10,6 +10,16 @@ A new migration is a change to every service that installs the package: it reach
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-23
+
+### Added
+
+- Migration `datacenter-geo-region`: `datacenter` gains `geo_region`, `latitude` and `longitude`, the place of a datacenter in the
+  world, set together or not at all. A datacenter now needs `region` or `geo_region`: the rule is `NOT VALID`, so a row that has
+  neither stays as it is until it is next saved, and that save must give one. The table `datacenter_map_view` holds the centre and
+  zoom level the datacenter map was left at, one row at most. A service that takes `@axiumine/qpanel-common` `^0.21.0` needs it:
+  run the migration before the service starts. Reverting it drops the three columns and the table, and what they held.
+
 ## [0.15.0] - 2026-12-23
 
 Released by pushing the tag `v0.15.0`.

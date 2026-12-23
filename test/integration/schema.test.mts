@@ -63,7 +63,7 @@ const registrar = (name = 'Registrar One'): Promise<string> =>
 const client = (name = 'Acme Srl'): Promise<string> =>
   id(sql`INSERT INTO qpanel.client (legal_name) VALUES (${name}) RETURNING id`)
 const datacenter = (name = 'Hetzner FSN1'): Promise<string> =>
-  id(sql`INSERT INTO qpanel.datacenter (name) VALUES (${name}) RETURNING id`)
+  id(sql`INSERT INTO qpanel.datacenter (name, region) VALUES (${name}, 'rack 1') RETURNING id`)
 const server = (datacenterId: string, name = 'web1'): Promise<string> =>
   id(sql`INSERT INTO qpanel.server (id_datacenter, name) VALUES (${datacenterId}, ${name}) RETURNING id`)
 const dbInstance = (name = 'postgres-main'): Promise<string> =>
@@ -1851,7 +1851,11 @@ describe('datacenter, db_instance and db_instance_node', () => {
     await datacenter('Hetzner FSN1')
     await dbInstance('postgres-main')
 
-    await rejected(sql`INSERT INTO qpanel.datacenter (name) VALUES ('Hetzner FSN1')`, '23505', 'datacenter_name_unique')
+    await rejected(
+      sql`INSERT INTO qpanel.datacenter (name, region) VALUES ('Hetzner FSN1', 'rack 2')`,
+      '23505',
+      'datacenter_name_unique'
+    )
     await rejected(
       sql`INSERT INTO qpanel.db_instance (engine, name, topology, environments) VALUES ('mysql', 'postgres-main', 'standalone', ARRAY['testing'])`,
       '23505',
@@ -2804,5 +2808,107 @@ describe('server_disk', () => {
     await accepted(sql`DELETE FROM qpanel.server`)
 
     expect(await count('server_disk')).toBe(0)
+  })
+})
+
+describe('the GEO Region of a datacenter', () => {
+  const insert = (values: {
+    name: string
+    region?: string
+    geo_region?: string
+    latitude?: number | string
+    longitude?: number | string
+  }): RawBuilder<unknown> =>
+    sql`INSERT INTO qpanel.datacenter (${sql.join(Object.keys(values).map((column) => sql.ref(column)))})
+      VALUES (${sql.join(Object.values(values))})`
+  const geo = { geo_region: 'Falkenstein, Saxony, Germany', latitude: 50.4779, longitude: 12.3713 }
+
+  it('takes a region, a GEO Region or both, and refuses neither', async () => {
+    await accepted(insert({ name: 'text', region: 'fsn1' }))
+    await accepted(insert({ name: 'map', ...geo }))
+    await accepted(insert({ name: 'both', region: 'fsn1', ...geo }))
+    await rejected(insert({ name: 'neither' }), '23514', 'datacenter_region_required')
+  })
+
+  it('refuses a change that would leave a datacenter with neither', async () => {
+    await accepted(insert({ name: 'text', region: 'fsn1' }))
+
+    await rejected(sql`UPDATE qpanel.datacenter SET region = NULL`, '23514', 'datacenter_region_required')
+  })
+
+  it.each(['geo_region', 'latitude', 'longitude'] as const)(
+    'wants the name and both coordinates: without %s',
+    async (column) => {
+      const partial = Object.fromEntries(Object.entries(geo).filter(([key]) => key !== column))
+
+      await rejected(insert({ name: 'partial', region: 'fsn1', ...partial }), '23514', 'datacenter_geo_complete')
+    }
+  )
+
+  it.each([
+    ['latitude', -90, 90, 'datacenter_latitude_range'],
+    ['longitude', -180, 180, 'datacenter_longitude_range']
+  ] as const)('keeps the %s on the globe', async (column, lowest, highest, constraint) => {
+    await accepted(insert({ name: 'lowest', ...geo, [column]: lowest }))
+    await accepted(insert({ name: 'highest', ...geo, [column]: highest }))
+    await rejected(insert({ name: 'below', ...geo, [column]: lowest - 0.001 }), '23514', constraint)
+    await rejected(insert({ name: 'above', ...geo, [column]: highest + 0.001 }), '23514', constraint)
+    await rejected(insert({ name: 'not a number', ...geo, [column]: 'NaN' }), '23514', constraint)
+  })
+})
+
+describe('datacenter_map_view', () => {
+  const save = (latitude: number, longitude: number, zoom: number, idAdmin = 1): RawBuilder<unknown> =>
+    sql`INSERT INTO qpanel.datacenter_map_view (id_admin, latitude, longitude, zoom)
+      VALUES (${idAdmin}, ${latitude}, ${longitude}, ${zoom})`
+  const admin = (): Promise<void> =>
+    accepted(sql`INSERT INTO qpanel.admin (email, password_hash) VALUES ('admin@example.com', 'hash')`)
+
+  it('holds one row per admin, stamped, and goes with its admin', async () => {
+    await admin()
+    await accepted(save(50.4779, 12.3713, 6))
+
+    expect(
+      await one(sql<{ stamped: boolean }>`
+        SELECT created_at <= now() AND updated_at <= now() AS stamped FROM qpanel.datacenter_map_view
+      `)
+    ).toEqual({ stamped: true })
+    await rejected(save(0, 0, 1), '23505', 'datacenter_map_view_pkey')
+
+    await accepted(sql`DELETE FROM qpanel.admin`)
+    expect(await count('datacenter_map_view')).toBe(0)
+  })
+
+  it('belongs to an admin that exists', async () => {
+    await rejected(save(0, 0, 1), '23503', 'id_admin')
+  })
+
+  it.each([
+    [90.001, 0, 1, 'datacenter_map_view_latitude_range'],
+    [-90.001, 0, 1, 'datacenter_map_view_latitude_range'],
+    [0, 180.001, 1, 'datacenter_map_view_longitude_range'],
+    [0, -180.001, 1, 'datacenter_map_view_longitude_range'],
+    [0, 0, -1, 'datacenter_map_view_zoom_range'],
+    [0, 0, 20, 'datacenter_map_view_zoom_range']
+  ])('refuses a view off the map: %s, %s at zoom %s', async (latitude, longitude, zoom, constraint) => {
+    await admin()
+
+    await rejected(save(latitude, longitude, zoom), '23514', constraint)
+  })
+
+  it('takes the ends of the map', async () => {
+    await admin()
+    await accepted(save(-90, -180, 0))
+    await accepted(sql`UPDATE qpanel.datacenter_map_view SET latitude = 90, longitude = 180, zoom = 19`)
+  })
+
+  it('is read and written by the app role, which cannot truncate it', async () => {
+    await admin()
+
+    await accepted(save(1, 2, 3), app)
+    await accepted(sql`UPDATE qpanel.datacenter_map_view SET zoom = 4`, app)
+    expect(await one(sql<{ zoom: number }>`SELECT zoom FROM qpanel.datacenter_map_view`, app)).toEqual({ zoom: 4 })
+    await rejected(sql`TRUNCATE qpanel.datacenter_map_view`, '42501', undefined, app)
+    await accepted(sql`DELETE FROM qpanel.datacenter_map_view`, app)
   })
 })
