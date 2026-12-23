@@ -2698,3 +2698,111 @@ describe('email_change', () => {
     await accepted(sql`DELETE FROM qpanel.email_change`, app)
   })
 })
+
+describe('iso_image', () => {
+  const isoImage = (name: string): Promise<string> => id(sql`INSERT INTO qpanel.iso_image (name) VALUES (${name}) RETURNING id`)
+
+  it('has a name of its own, ignoring case', async () => {
+    await isoImage('Debian 13')
+
+    await rejected(sql`INSERT INTO qpanel.iso_image (name) VALUES ('debian 13')`, '23505', 'iso_image_name_unique')
+    await rejected(sql`INSERT INTO qpanel.iso_image (image_mime) VALUES (NULL)`, '23502')
+  })
+
+  it.each(['image/png', 'image/jpeg', 'image/webp'])('takes a %s picture of 128 KB', async (mime) => {
+    await accepted(
+      sql`INSERT INTO qpanel.iso_image (name, image_mime, image_bytes) VALUES ('Debian', ${mime}, ${Buffer.alloc(131072)})`
+    )
+  })
+
+  it.each([
+    ['another type', 'image/svg+xml', Buffer.from([1]), 'iso_image_image_mime_allowed'],
+    ['a picture over 128 KB', 'image/png', Buffer.alloc(131073), 'iso_image_image_size_limit'],
+    ['a type with no bytes', 'image/png', null, 'iso_image_image_both_or_none'],
+    ['bytes with no type', null, Buffer.from([1]), 'iso_image_image_both_or_none']
+  ])('refuses %s', async (_what, mime, bytes, constraint) => {
+    await rejected(
+      sql`INSERT INTO qpanel.iso_image (name, image_mime, image_bytes) VALUES ('Debian', ${mime}, ${bytes})`,
+      '23514',
+      constraint
+    )
+  })
+
+  it('cannot go while a server names it', async () => {
+    const isoImageId = await isoImage('Debian 13')
+    const serverId = await server(await datacenter())
+    await accepted(sql`UPDATE qpanel.server SET id_iso_image = ${isoImageId} WHERE id = ${serverId}`)
+
+    await rejected(sql`DELETE FROM qpanel.iso_image`, '23001', 'id_iso_image')
+
+    await accepted(sql`DELETE FROM qpanel.server`)
+    await accepted(sql`DELETE FROM qpanel.iso_image`)
+  })
+})
+
+describe('the hardware and price of a server', () => {
+  const set = (column: string, value: number): RawBuilder<unknown> => sql`UPDATE qpanel.server SET ${sql.ref(column)} = ${value}`
+
+  beforeEach(async () => {
+    await server(await datacenter())
+  })
+
+  it.each([1, 2, 4, 6, 12, 24, 36, 48])('is renewed every %i months', async (months) => {
+    await accepted(set('renewal_months', months))
+  })
+
+  it.each([0, 3, 5, 18, 60])('is not renewed every %i months', async (months) => {
+    await rejected(set('renewal_months', months), '23514', 'server_renewal_months_allowed')
+  })
+
+  it.each([
+    ['cpu_count', 1, 0, 'server_cpu_count_positive'],
+    ['ram_gb', 1, 0, 'server_ram_gb_positive'],
+    ['monthly_price_cents', 0, -1, 'server_monthly_price_cents_not_negative']
+  ])('takes a %s of %i and not of %i', async (column, least, under, constraint) => {
+    await accepted(set(column, least))
+    await rejected(set(column, under), '23514', constraint)
+  })
+
+  it('names an ISO image that exists', async () => {
+    await rejected(sql`UPDATE qpanel.server SET id_iso_image = uuidv7()`, '23503', 'id_iso_image')
+  })
+})
+
+describe('server_disk', () => {
+  let serverId: string
+
+  beforeEach(async () => {
+    serverId = await server(await datacenter())
+  })
+
+  const disk = (position: number, sizeGb: number, technology: string, of: string = serverId): RawBuilder<unknown> => sql`
+    INSERT INTO qpanel.server_disk (id_server, position, size_gb, technology) VALUES (${of}, ${position}, ${sizeGb}, ${technology})
+  `
+
+  it('takes several disks of a server, of each technology', async () => {
+    await accepted(disk(0, 1, 'hdd'), app)
+    await accepted(disk(1, 1, 'sata'), app)
+    await accepted(disk(2, 1, 'nvme'), app)
+
+    expect(await count('server_disk')).toBe(3)
+  })
+
+  it('refuses another technology, an empty disk, a position taken or negative, and no server', async () => {
+    await accepted(disk(0, 500, 'nvme'))
+
+    await rejected(disk(1, 500, 'ssd'), '22P02')
+    await rejected(disk(1, 0, 'nvme'), '23514', 'server_disk_size_gb_positive')
+    await rejected(disk(0, 500, 'nvme'), '23505', 'server_disk_id_server_position_unique')
+    await rejected(disk(-1, 500, 'nvme'), '23514', 'server_disk_position_not_negative')
+    await rejected(disk(0, 500, 'nvme', '01900000-0000-7000-8000-000000000000'), '23503', 'id_server')
+  })
+
+  it('goes with its server', async () => {
+    await accepted(disk(0, 500, 'hdd'))
+
+    await accepted(sql`DELETE FROM qpanel.server`)
+
+    expect(await count('server_disk')).toBe(0)
+  })
+})
