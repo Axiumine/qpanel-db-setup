@@ -16,8 +16,9 @@ Released by pushing the tag `v0.14.0`.
 
 ### Added
 
-- Migration `server-ip-addresses`: `server` gains `public_ipv4`, `public_ipv6`, `private_ipv4` and `private_ipv6`, `inet[]`
-  lists, empty by default, of 32 addresses each at most, each held to one host of its family. A service that reads them needs
+- Migration `server-ip-addresses`: `server` gains `public_ipv4`, `public_ipv6`, `private_ipv4`, `private_ipv6` and
+  `floating_ips`, `inet[]` lists, empty by default, of 32 addresses each at most, each entry one host (of the column's family;
+  `floating_ips` takes both). A service that reads them needs
   this migration: run it before the service starts.
 
 ## [0.13.0] - 2026-12-22
