@@ -10,6 +10,10 @@ A new migration is a change to every service that installs the package: it reach
 
 ## [Unreleased]
 
+## [0.15.0] - 2026-12-23
+
+Released by pushing the tag `v0.15.0`.
+
 ### Added
 
 - Migration `server-hardware-and-iso-images`: `server` gains the optional `cpu_count`, `ram_gb`, `monthly_price_cents`,
