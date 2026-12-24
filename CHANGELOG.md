@@ -10,6 +10,15 @@ A new migration is a change to every service that installs the package: it reach
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-24
+
+### Added
+
+- Migration `db-instance-node-server`: a `db_instance_node` names the server it runs on (`id_server`), and what it listens on moves
+  to the new table `db_instance_node_address`, a list in order of an optional host and an optional port; `host` and `port` leave
+  `db_instance_node`. The host and port of every node written before become its first address. A server that a node runs on cannot
+  be deleted. A service that takes `@axiumine/qpanel-common` `^0.23.0` needs it: run the migration before the service starts.
+
 ## [0.16.0] - 2026-12-23
 
 ### Added

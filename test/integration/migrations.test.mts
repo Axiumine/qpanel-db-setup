@@ -500,6 +500,41 @@ describe('the migrations, one at a time, against a real PostgreSQL', () => {
     expect(tables.rows.map((row) => row.tablename)).toEqual(['kysely_migration', 'kysely_migration_lock'])
   })
 
+  it('db-instance-node-server moves the host and port of a node to its addresses, and writes a default back as what it stood for', async () => {
+    await succeeds(migrator.migrateTo('20261223123000-datacenter-geo-region'))
+    await sql`
+      WITH center AS (INSERT INTO qpanel.datacenter (name, region) VALUES ('Center', 'rack 1') RETURNING id),
+        instance AS (
+          INSERT INTO qpanel.db_instance (engine, name, topology, environments)
+          VALUES ('redis', 'cache', 'standalone', ARRAY['testing']) RETURNING id
+        )
+      INSERT INTO qpanel.db_instance_node (id_db_instance, id_datacenter, host, port)
+      SELECT instance.id, center.id, 'db1.example', 6380 FROM instance, center
+    `.execute(db)
+
+    await succeeds(migrator.migrateTo('20261224000000-db-instance-node-server'))
+    const moved = await sql<{ position: number; host: string; port: number }>`
+      SELECT position, host, port FROM qpanel.db_instance_node_address
+    `.execute(db)
+    expect(moved.rows).toEqual([{ position: 0, host: 'db1.example', port: 6380 }])
+
+    // A node on the defaults alone, and one whose address has no host and no port, get the server's name and the engine's port.
+    await sql`
+      WITH server AS (
+        INSERT INTO qpanel.server (id_datacenter, name) SELECT id, 'Alpha' FROM qpanel.datacenter RETURNING id, id_datacenter
+      )
+      UPDATE qpanel.db_instance_node AS node SET id_server = server.id FROM server
+    `.execute(db)
+    await sql`UPDATE qpanel.db_instance_node_address SET host = NULL, port = NULL`.execute(db)
+
+    await succeeds(migrator.migrateDown())
+    const restored = await sql<{ host: string; port: number }>`SELECT host, port FROM qpanel.db_instance_node`.execute(db)
+    expect(restored.rows).toEqual([{ host: 'Alpha', port: 6379 }])
+
+    await revertAll(migrator)
+    await succeeds(migrator.migrateToLatest())
+  })
+
   it('leaves the schema as the committed snapshot says (test/__snapshots__/schema.txt)', async () => {
     await expect((await describeSchema(db)).join('\n') + '\n').toMatchFileSnapshot('../__snapshots__/schema.txt')
   })

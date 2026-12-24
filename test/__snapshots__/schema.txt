@@ -9,6 +9,7 @@ app role on datacenter_map_view: DELETE, INSERT, SELECT, UPDATE
 app role on db_account: DELETE, INSERT, SELECT, UPDATE
 app role on db_instance: DELETE, INSERT, SELECT, UPDATE
 app role on db_instance_node: DELETE, INSERT, SELECT, UPDATE
+app role on db_instance_node_address: DELETE, INSERT, SELECT, UPDATE
 app role on domain: DELETE, INSERT, SELECT, UPDATE
 app role on domain_reminder: DELETE, INSERT, SELECT, UPDATE
 app role on email_change: DELETE, INSERT, SELECT, UPDATE
@@ -131,14 +132,20 @@ column db_instance.topology: db_topology, not null
 column db_instance.updated_at: timestamp with time zone, not null, default now()
 column db_instance.version: text, null
 column db_instance_node.created_at: timestamp with time zone, not null, default now()
-column db_instance_node.host: text, not null
 column db_instance_node.id: uuid, not null, default uuidv7()
 column db_instance_node.id_datacenter: uuid, not null
 column db_instance_node.id_db_instance: uuid, not null
+column db_instance_node.id_server: uuid, null
 column db_instance_node.node_role: text, null
-column db_instance_node.port: integer, not null
 column db_instance_node.position: integer, not null, default 0
 column db_instance_node.updated_at: timestamp with time zone, not null, default now()
+column db_instance_node_address.created_at: timestamp with time zone, not null, default now()
+column db_instance_node_address.host: text, null
+column db_instance_node_address.id: uuid, not null, default uuidv7()
+column db_instance_node_address.id_db_instance_node: uuid, not null
+column db_instance_node_address.port: integer, null
+column db_instance_node_address.position: integer, not null
+column db_instance_node_address.updated_at: timestamp with time zone, not null, default now()
 column domain.auto_renew: boolean, not null, default false
 column domain.created_at: timestamp with time zone, not null, default now()
 column domain.expires_on: date, not null
@@ -358,9 +365,14 @@ constraint db_instance.db_instance_environments_one_dimension: CHECK ((array_ndi
 constraint db_instance.db_instance_name_unique: UNIQUE (name)
 constraint db_instance.db_instance_pkey: PRIMARY KEY (id)
 constraint db_instance_node.db_instance_node_pkey: PRIMARY KEY (id)
-constraint db_instance_node.db_instance_node_port_range: CHECK (((port >= 1) AND (port <= 65535)))
 constraint db_instance_node.id_datacenter: FOREIGN KEY (id_datacenter) REFERENCES datacenter(id) ON DELETE RESTRICT
 constraint db_instance_node.id_db_instance: FOREIGN KEY (id_db_instance) REFERENCES db_instance(id) ON DELETE CASCADE
+constraint db_instance_node.id_server: FOREIGN KEY (id_server) REFERENCES server(id) ON DELETE RESTRICT
+constraint db_instance_node_address.db_instance_node_address_node_position_unique: UNIQUE (id_db_instance_node, "position")
+constraint db_instance_node_address.db_instance_node_address_pkey: PRIMARY KEY (id)
+constraint db_instance_node_address.db_instance_node_address_port_range: CHECK (((port >= 1) AND (port <= 65535)))
+constraint db_instance_node_address.db_instance_node_address_position_not_negative: CHECK (("position" >= 0))
+constraint db_instance_node_address.id_db_instance_node: FOREIGN KEY (id_db_instance_node) REFERENCES db_instance_node(id) ON DELETE CASCADE
 constraint domain.domain_name_lower_case: CHECK (((name)::text = lower((name)::text)))
 constraint domain.domain_name_unique: UNIQUE (name)
 constraint domain.domain_payment_terms_days_range: CHECK (((payment_terms_days >= 0) AND (payment_terms_days <= 365)))
@@ -521,8 +533,11 @@ index db_account_id_db_instance_idx: CREATE INDEX db_account_id_db_instance_idx 
 index db_account_id_secret_unique: CREATE UNIQUE INDEX db_account_id_secret_unique ON qpanel.db_account USING btree (id_secret)
 index db_account_pkey: CREATE UNIQUE INDEX db_account_pkey ON qpanel.db_account USING btree (id)
 index db_instance_name_unique: CREATE UNIQUE INDEX db_instance_name_unique ON qpanel.db_instance USING btree (name)
+index db_instance_node_address_node_position_unique: CREATE UNIQUE INDEX db_instance_node_address_node_position_unique ON qpanel.db_instance_node_address USING btree (id_db_instance_node, "position")
+index db_instance_node_address_pkey: CREATE UNIQUE INDEX db_instance_node_address_pkey ON qpanel.db_instance_node_address USING btree (id)
 index db_instance_node_id_datacenter_idx: CREATE INDEX db_instance_node_id_datacenter_idx ON qpanel.db_instance_node USING btree (id_datacenter)
 index db_instance_node_id_db_instance_idx: CREATE INDEX db_instance_node_id_db_instance_idx ON qpanel.db_instance_node USING btree (id_db_instance)
+index db_instance_node_id_server_idx: CREATE INDEX db_instance_node_id_server_idx ON qpanel.db_instance_node USING btree (id_server)
 index db_instance_node_pkey: CREATE UNIQUE INDEX db_instance_node_pkey ON qpanel.db_instance_node USING btree (id)
 index db_instance_pkey: CREATE UNIQUE INDEX db_instance_pkey ON qpanel.db_instance USING btree (id)
 index domain_id_client_idx: CREATE INDEX domain_id_client_idx ON qpanel.domain USING btree (id_client)
@@ -593,6 +608,7 @@ trigger db_account.db_account_delete_secret: CREATE TRIGGER db_account_delete_se
 trigger db_account.db_account_set_updated_at: CREATE TRIGGER db_account_set_updated_at BEFORE UPDATE ON qpanel.db_account FOR EACH ROW EXECUTE FUNCTION set_updated_at()
 trigger db_instance.db_instance_set_updated_at: CREATE TRIGGER db_instance_set_updated_at BEFORE UPDATE ON qpanel.db_instance FOR EACH ROW EXECUTE FUNCTION set_updated_at()
 trigger db_instance_node.db_instance_node_set_updated_at: CREATE TRIGGER db_instance_node_set_updated_at BEFORE UPDATE ON qpanel.db_instance_node FOR EACH ROW EXECUTE FUNCTION set_updated_at()
+trigger db_instance_node_address.db_instance_node_address_set_updated_at: CREATE TRIGGER db_instance_node_address_set_updated_at BEFORE UPDATE ON qpanel.db_instance_node_address FOR EACH ROW EXECUTE FUNCTION set_updated_at()
 trigger domain.domain_set_updated_at: CREATE TRIGGER domain_set_updated_at BEFORE UPDATE ON qpanel.domain FOR EACH ROW EXECUTE FUNCTION set_updated_at()
 trigger domain_reminder.domain_reminder_set_updated_at: CREATE TRIGGER domain_reminder_set_updated_at BEFORE UPDATE ON qpanel.domain_reminder FOR EACH ROW EXECUTE FUNCTION set_updated_at()
 trigger email_change.email_change_set_updated_at: CREATE TRIGGER email_change_set_updated_at BEFORE UPDATE ON qpanel.email_change FOR EACH ROW EXECUTE FUNCTION set_updated_at()
