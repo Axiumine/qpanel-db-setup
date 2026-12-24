@@ -527,9 +527,20 @@ describe('the migrations, one at a time, against a real PostgreSQL', () => {
     `.execute(db)
     await sql`UPDATE qpanel.db_instance_node_address SET host = NULL, port = NULL`.execute(db)
 
+    // A node with neither a server nor an address gets a host the old column takes.
+    await sql`
+      INSERT INTO qpanel.db_instance_node (id_db_instance, id_datacenter, position)
+      SELECT id_db_instance, id_datacenter, 1 FROM qpanel.db_instance_node
+    `.execute(db)
+
     await succeeds(migrator.migrateDown())
-    const restored = await sql<{ host: string; port: number }>`SELECT host, port FROM qpanel.db_instance_node`.execute(db)
-    expect(restored.rows).toEqual([{ host: 'Alpha', port: 6379 }])
+    const restored = await sql<{ host: string; port: number }>`
+      SELECT host, port FROM qpanel.db_instance_node ORDER BY position
+    `.execute(db)
+    expect(restored.rows).toEqual([
+      { host: 'Alpha', port: 6379 },
+      { host: 'localhost', port: 6379 }
+    ])
 
     await revertAll(migrator)
     await succeeds(migrator.migrateToLatest())
