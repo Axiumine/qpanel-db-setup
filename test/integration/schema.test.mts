@@ -1945,41 +1945,71 @@ describe('datacenter, db_instance and db_instance_node', () => {
     await rejected(sql`UPDATE qpanel.db_instance SET environments = ${environments} WHERE id = ${instance}`, '23514', constraint)
   })
 
-  it('takes a node port from 1 to 65535 and needs a host and both parents', async () => {
-    const [instance, center] = [await dbInstance(), await datacenter()]
-    const insert = (port: number | null): RawBuilder<unknown> =>
-      sql`INSERT INTO qpanel.db_instance_node (id_db_instance, id_datacenter, host, port) VALUES (${instance}, ${center}, 'db1.example', ${port})`
+  const node = async (instance: string, center: string, server: string | null = null): Promise<string> =>
+    (
+      await one(
+        sql<{
+          id: string
+        }>`INSERT INTO qpanel.db_instance_node (id_db_instance, id_datacenter, id_server) VALUES (${instance}, ${center}, ${server}) RETURNING id`
+      )
+    ).id
 
-    for (const port of [1, 5432, 65535]) await accepted(insert(port))
-    for (const port of [0, 65536]) await rejected(insert(port), '23514', 'db_instance_node_port_range')
-    await rejected(insert(null), '23502')
-    await rejected(
-      sql`INSERT INTO qpanel.db_instance_node (id_db_instance, id_datacenter, port) VALUES (${instance}, ${center}, 5432)`,
-      '23502'
+  const serverIn = async (center: string): Promise<string> =>
+    (await one(sql<{ id: string }>`INSERT INTO qpanel.server (id_datacenter, name) VALUES (${center}, 'db1') RETURNING id`)).id
+
+  it('takes a node that needs both parents, and a server that exists or none', async () => {
+    const [instance, center] = [await dbInstance(), await datacenter()]
+    const insert = (
+      idInstance: RawBuilder<unknown> | string,
+      idCenter: RawBuilder<unknown> | string,
+      server: RawBuilder<unknown> | null
+    ): RawBuilder<unknown> =>
+      sql`INSERT INTO qpanel.db_instance_node (id_db_instance, id_datacenter, id_server) VALUES (${idInstance}, ${idCenter}, ${server})`
+
+    await accepted(insert(instance, center, null))
+    await accepted(
+      sql`INSERT INTO qpanel.db_instance_node (id_db_instance, id_datacenter, id_server) VALUES (${instance}, ${center}, ${await serverIn(center)})`
     )
-    await rejected(
-      sql`INSERT INTO qpanel.db_instance_node (id_db_instance, id_datacenter, host, port) VALUES (uuidv7(), ${center}, 'h', 5432)`,
-      '23503',
-      'id_db_instance'
-    )
-    await rejected(
-      sql`INSERT INTO qpanel.db_instance_node (id_db_instance, id_datacenter, host, port) VALUES (${instance}, uuidv7(), 'h', 5432)`,
-      '23503',
-      'id_datacenter'
-    )
+    await rejected(insert(sql`uuidv7()`, center, null), '23503', 'id_db_instance')
+    await rejected(insert(instance, sql`uuidv7()`, null), '23503', 'id_datacenter')
+    await rejected(insert(instance, center, sql`uuidv7()`), '23503', 'id_server')
     expect(await one(sql<{ position: number }>`SELECT position FROM qpanel.db_instance_node LIMIT 1`)).toEqual({ position: 0 })
   })
 
-  it('keeps a datacenter that hosts a node, and lets it go once the node is gone', async () => {
+  it('takes addresses with a host, a port from 1 to 65535, both or neither, once per place in the list of a node', async () => {
     const [instance, center] = [await dbInstance(), await datacenter()]
-    await accepted(
-      sql`INSERT INTO qpanel.db_instance_node (id_db_instance, id_datacenter, host, port) VALUES (${instance}, ${center}, 'db1.example', 5432)`
-    )
+    const id = await node(instance, center)
+    const insert = (position: number, host: string | null, port: number | null): RawBuilder<unknown> =>
+      sql`INSERT INTO qpanel.db_instance_node_address (id_db_instance_node, position, host, port) VALUES (${id}, ${position}, ${host}, ${port})`
 
-    await rejected(sql`DELETE FROM qpanel.datacenter WHERE id = ${center}`, '23001', 'id_datacenter')
+    await accepted(insert(0, null, null))
+    await accepted(insert(1, 'db1.example', null))
+    await accepted(insert(2, null, 1))
+    await accepted(insert(3, '10.0.0.1', 65535))
+    for (const port of [0, 65536]) await rejected(insert(4, null, port), '23514', 'db_instance_node_address_port_range')
+    await rejected(insert(-1, null, null), '23514', 'db_instance_node_address_position_not_negative')
+    await rejected(insert(0, null, null), '23505', 'db_instance_node_address_node_position_unique')
+    await rejected(
+      sql`INSERT INTO qpanel.db_instance_node_address (id_db_instance_node, position) VALUES (uuidv7(), 0)`,
+      '23503',
+      'id_db_instance_node'
+    )
+    await rejected(sql`INSERT INTO qpanel.db_instance_node_address (id_db_instance_node) VALUES (${id})`, '23502')
+
+    await accepted(sql`DELETE FROM qpanel.db_instance_node WHERE id = ${id}`)
+    expect(await count('db_instance_node_address')).toBe(0)
+  })
+
+  it('keeps a datacenter and a server that a node is on, and lets them go once the node is gone', async () => {
+    const [instance, center] = [await dbInstance(), await datacenter()]
+    const server = await serverIn(center)
+    await node(instance, center, server)
+
+    await rejected(sql`DELETE FROM qpanel.server WHERE id = ${server}`, '23001', 'id_server')
 
     await accepted(sql`DELETE FROM qpanel.db_instance WHERE id = ${instance}`)
     expect(await count('db_instance_node')).toBe(0)
+    await accepted(sql`DELETE FROM qpanel.server WHERE id = ${server}`)
     await accepted(sql`DELETE FROM qpanel.datacenter WHERE id = ${center}`)
   })
 })
