@@ -36,7 +36,8 @@ export async function up(db: Kysely<unknown>): Promise<void> {
 }
 
 // A node gets back the host and the port of its first entry. A default is written as what it stood for: the server's name, and
-// the port of the engine.
+// the port of the engine. A node with no host written and no server, which the schema allows and the services never write, gets
+// `localhost`: the old columns take no null.
 export async function down(db: Kysely<unknown>): Promise<void> {
   await sql`
     ALTER TABLE qpanel.db_instance_node ADD COLUMN host text, ADD COLUMN port integer;
@@ -44,7 +45,8 @@ export async function down(db: Kysely<unknown>): Promise<void> {
       host = coalesce(
         (SELECT address.host FROM qpanel.db_instance_node_address AS address
           WHERE address.id_db_instance_node = node.id ORDER BY address.position LIMIT 1),
-        (SELECT server.name::text FROM qpanel.server AS server WHERE server.id = node.id_server)
+        (SELECT server.name::text FROM qpanel.server AS server WHERE server.id = node.id_server),
+        'localhost'
       ),
       port = coalesce(
         (SELECT address.port FROM qpanel.db_instance_node_address AS address
