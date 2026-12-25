@@ -5,7 +5,8 @@
 # (.github/workflows/gates.yml). Mutation testing and Qodana run on a `v*` tag only, and no git hook runs a test
 # (owner, 2026-12-22). The owner merges every Dependabot pull request by hand; its CI needs no approval (parent ADR-073).
 #
-# ⚠️ Dependabot runs on the owner's self-hosted runners, by organisation setting. No npm token lives
+# ⚠️ Dependabot's own update jobs run on GitHub's runners; the jobs its pull request starts run on the CI runners outside
+# the LAN (label dependabot-ci). No npm token lives
 # on GitHub, ever. @axiumine/qpanel-common is public and `ignore`d below all the same: its range
 # moves by hand, as the last step of its release.
 #
