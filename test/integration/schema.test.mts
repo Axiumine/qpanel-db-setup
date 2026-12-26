@@ -2856,7 +2856,7 @@ describe('server_disk', () => {
 
     await rejected(disk(1, 500, 'ssd'), '22P02')
     await rejected(disk(1, 0, 'nvme'), '23514', 'server_disk_size_gb_positive')
-    await rejected(disk(0, 500, 'nvme'), '23505', 'server_disk_id_server_position_unique')
+    await rejected(disk(0, 500, 'nvme'), '23505', 'server_disk_id_server_id_raid_group_position_unique')
     await rejected(disk(-1, 500, 'nvme'), '23514', 'server_disk_position_not_negative')
     await rejected(disk(0, 500, 'nvme', '01900000-0000-7000-8000-000000000000'), '23503', 'id_server')
   })
@@ -2918,6 +2918,72 @@ describe('gpu and server_gpu', () => {
     await accepted(sql`DELETE FROM qpanel.server`)
     expect(await count('server_gpu')).toBe(0)
     await accepted(sql`DELETE FROM qpanel.gpu`, app)
+  })
+})
+
+describe('server_raid_group', () => {
+  let serverId: string
+
+  beforeEach(async () => {
+    serverId = await server(await datacenter())
+  })
+
+  const insert = (position: number, kind = 'hardware', level = 'raid1', of: string = serverId): RawBuilder<{ id: string }> =>
+    sql`INSERT INTO qpanel.server_raid_group (id_server, position, kind, level)
+      VALUES (${of}, ${position}, ${kind}, ${level}) RETURNING id`
+  const group = (position: number, kind?: string, level?: string): Promise<string> => id(insert(position, kind, level))
+  const disk = (position: number, idRaidGroup: string | null, of: string = serverId): RawBuilder<unknown> => sql`
+    INSERT INTO qpanel.server_disk (id_server, id_raid_group, position, size_gb, technology)
+    VALUES (${of}, ${idRaidGroup}, ${position}, 500, 'nvme')
+  `
+
+  it('takes several groups of a server, of each kind and level, beside disks in none', async () => {
+    const first = await group(0, 'hardware', 'raid0')
+
+    for (const [index, level] of ['raid1', 'raid5', 'raid6', 'raid10', 'raid50', 'raid60'].entries()) {
+      await group(index + 1, 'software', level)
+    }
+
+    await accepted(disk(0, first), app)
+    await accepted(disk(1, first), app)
+    await accepted(disk(0, null), app)
+
+    expect(await count('server_raid_group')).toBe(7)
+    expect(await count('server_disk')).toBe(3)
+  })
+
+  it('refuses another kind or level, a position taken or negative, and no server', async () => {
+    await group(0)
+
+    await rejected(insert(1, 'firmware'), '22P02')
+    await rejected(insert(1, 'software', 'raid2'), '22P02')
+    await rejected(insert(0), '23505', 'server_raid_group_id_server_position_unique')
+    await rejected(insert(-1), '23514', 'server_raid_group_position_not_negative')
+    await rejected(insert(0, 'hardware', 'raid1', '01900000-0000-7000-8000-000000000000'), '23503', 'id_server')
+  })
+
+  it('counts the position of a disk within its group, and refuses a group that does not exist', async () => {
+    const one = await group(0)
+    const two = await group(1)
+    await accepted(disk(0, one))
+    await accepted(disk(0, two))
+    await accepted(disk(0, null))
+
+    await rejected(disk(0, one), '23505', 'server_disk_id_server_id_raid_group_position_unique')
+    await rejected(disk(0, null), '23505', 'server_disk_id_server_id_raid_group_position_unique')
+    await rejected(disk(1, '01900000-0000-7000-8000-000000000000'), '23503', 'id_raid_group')
+  })
+
+  it('takes its disks when it goes, and goes with its server', async () => {
+    await accepted(disk(0, await group(0)))
+    await accepted(disk(0, null))
+
+    await accepted(sql`DELETE FROM qpanel.server_raid_group`, app)
+    expect(await count('server_disk')).toBe(1)
+
+    await group(0)
+    await accepted(sql`DELETE FROM qpanel.server`)
+    expect(await count('server_raid_group')).toBe(0)
   })
 })
 

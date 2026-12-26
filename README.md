@@ -169,6 +169,7 @@ second kept by a `BEFORE UPDATE` trigger. The tables follow the workspace's
 | `…20261226230000-server-renewal-date` | `server` gains an optional `renewal_date`, the day its `renewal_months` count from |
 | `…20261226235000-server-monthly-price-currency` | `server.monthly_price_currency`, the currency of its monthly price: `eur` (the default), `usd`, `gbp` or `chf` |
 | `…20261226235900-server-gpus` | `gpu` (the GPU models of the settings: a name unique ignoring case; a model a server has cannot be deleted); `server_gpu` (a server's GPUs in order, one row per model with its quantity, gone with the server) |
+| `…20261227000000-server-raid-groups` | the enums `raid_kind` (`hardware`, `software`) and `raid_level` (`raid0`, `raid1`, `raid5`, `raid6`, `raid10`, `raid50`, `raid60`); `server_raid_group` (a server's RAID groups in order); `server_disk` gains `id_raid_group` (its group, or none; a group's disks go with it), and its `position` counts within the group |
 
 A table that owns a secret (`db_account`, `app_database_user`, `datacenter_provider`) has an `AFTER DELETE` trigger that deletes its `secret` row, so a
 deleted account leaves no ciphertext behind. Foreign keys that point at a parent that owns its children cascade; every other one

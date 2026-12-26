@@ -10,6 +10,14 @@ A new migration is a change to every service that installs the package: it reach
 
 ## [Unreleased]
 
+## [0.26.0] - 2026-12-26
+
+### Added
+
+- Migration `20261227000000-server-raid-groups`: the table `server_raid_group`, any number of RAID groups per server, each
+  hardware or software, at a level. `server_disk` gains `id_raid_group`, and its `position` counts within the group, or among
+  the disks that are in none.
+
 ## [0.25.0] - 2026-12-26
 
 ### Added
