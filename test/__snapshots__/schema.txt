@@ -26,6 +26,7 @@ app role on server: DELETE, INSERT, SELECT, UPDATE
 app role on server_disk: DELETE, INSERT, SELECT, UPDATE
 app role on server_gpu: DELETE, INSERT, SELECT, UPDATE
 app role on server_raid_group: DELETE, INSERT, SELECT, UPDATE
+app role on server_reverse_dns: DELETE, INSERT, SELECT, UPDATE
 app role on service: DELETE, INSERT, SELECT, UPDATE
 app role on service_credential: DELETE, INSERT, SELECT, UPDATE
 app role on ssh_access: DELETE, INSERT, SELECT, UPDATE
@@ -268,6 +269,12 @@ column server_raid_group.kind: raid_kind, not null
 column server_raid_group.level: raid_level, not null
 column server_raid_group.position: integer, not null
 column server_raid_group.updated_at: timestamp with time zone, not null, default now()
+column server_reverse_dns.address: inet, not null
+column server_reverse_dns.created_at: timestamp with time zone, not null, default now()
+column server_reverse_dns.id: uuid, not null, default uuidv7()
+column server_reverse_dns.id_server: uuid, not null
+column server_reverse_dns.name: text, not null
+column server_reverse_dns.updated_at: timestamp with time zone, not null, default now()
 column service.created_at: timestamp with time zone, not null, default now()
 column service.host: text, null
 column service.id: uuid, not null, default uuidv7()
@@ -496,6 +503,10 @@ constraint server_raid_group.id_server: FOREIGN KEY (id_server) REFERENCES serve
 constraint server_raid_group.server_raid_group_id_server_position_unique: UNIQUE (id_server, "position")
 constraint server_raid_group.server_raid_group_pkey: PRIMARY KEY (id)
 constraint server_raid_group.server_raid_group_position_not_negative: CHECK (("position" >= 0))
+constraint server_reverse_dns.id_server: FOREIGN KEY (id_server) REFERENCES server(id) ON DELETE CASCADE
+constraint server_reverse_dns.server_reverse_dns_id_server_address_unique: UNIQUE (id_server, address)
+constraint server_reverse_dns.server_reverse_dns_name_length: CHECK (((char_length(name) >= 1) AND (char_length(name) <= 253)))
+constraint server_reverse_dns.server_reverse_dns_pkey: PRIMARY KEY (id)
 constraint service.id_server: FOREIGN KEY (id_server) REFERENCES server(id) ON DELETE RESTRICT
 constraint service.id_subdomain: FOREIGN KEY (id_subdomain) REFERENCES subdomain(id) ON DELETE CASCADE
 constraint service.service_billing_all_or_none: CHECK ((num_nulls(price_cents, invoice_frequency, payment_terms_days) = ANY (ARRAY[0, 3])))
@@ -596,6 +607,7 @@ function delete_owned_secret: CREATE OR REPLACE FUNCTION qpanel.delete_owned_sec
 function delete_ssh_identity_secrets: CREATE OR REPLACE FUNCTION qpanel.delete_ssh_identity_secrets() RETURNS trigger LANGUAGE plpgsql AS $function$ BEGIN DELETE FROM qpanel.secret WHERE id IN (OLD.id_private_key_secret, OLD.id_passphrase_secret, OLD.id_pin_secret); RETURN NULL; END $function$ 
 function delete_ssh_key_secrets: CREATE OR REPLACE FUNCTION qpanel.delete_ssh_key_secrets() RETURNS trigger LANGUAGE plpgsql AS $function$ BEGIN DELETE FROM qpanel.secret WHERE id IN (OLD.id_private_key_secret, OLD.id_passphrase_secret, OLD.id_pin_secret); RETURN NULL; END $function$ 
 function delete_ssh_login_secrets: CREATE OR REPLACE FUNCTION qpanel.delete_ssh_login_secrets() RETURNS trigger LANGUAGE plpgsql AS $function$ BEGIN DELETE FROM qpanel.secret WHERE id IN (OLD.id_password_secret, OLD.id_otp_secret); RETURN NULL; END $function$ 
+function delete_unheld_reverse_dns: CREATE OR REPLACE FUNCTION qpanel.delete_unheld_reverse_dns() RETURNS trigger LANGUAGE plpgsql AS $function$ BEGIN DELETE FROM qpanel.server_reverse_dns WHERE id_server = NEW.id AND NOT address = ANY (NEW.public_ipv4 || NEW.public_ipv6); RETURN NULL; END $function$ 
 function forget_datacenter_detail_map_view: CREATE OR REPLACE FUNCTION qpanel.forget_datacenter_detail_map_view() RETURNS trigger LANGUAGE plpgsql AS $function$ BEGIN DELETE FROM qpanel.datacenter_detail_map_view WHERE id_datacenter = OLD.id; RETURN NULL; END $function$ 
 function set_updated_at: CREATE OR REPLACE FUNCTION qpanel.set_updated_at() RETURNS trigger LANGUAGE plpgsql AS $function$ BEGIN NEW.updated_at := now(); RETURN NEW; END $function$ 
 index admin_email_unique: CREATE UNIQUE INDEX admin_email_unique ON qpanel.admin USING btree (email)
@@ -655,6 +667,8 @@ index server_id_iso_image_idx: CREATE INDEX server_id_iso_image_idx ON qpanel.se
 index server_pkey: CREATE UNIQUE INDEX server_pkey ON qpanel.server USING btree (id)
 index server_raid_group_id_server_position_unique: CREATE UNIQUE INDEX server_raid_group_id_server_position_unique ON qpanel.server_raid_group USING btree (id_server, "position")
 index server_raid_group_pkey: CREATE UNIQUE INDEX server_raid_group_pkey ON qpanel.server_raid_group USING btree (id)
+index server_reverse_dns_id_server_address_unique: CREATE UNIQUE INDEX server_reverse_dns_id_server_address_unique ON qpanel.server_reverse_dns USING btree (id_server, address)
+index server_reverse_dns_pkey: CREATE UNIQUE INDEX server_reverse_dns_pkey ON qpanel.server_reverse_dns USING btree (id)
 index service_credential_id_secret_unique: CREATE UNIQUE INDEX service_credential_id_secret_unique ON qpanel.service_credential USING btree (id_secret)
 index service_credential_id_service_label_unique: CREATE UNIQUE INDEX service_credential_id_service_label_unique ON qpanel.service_credential USING btree (id_service, label)
 index service_credential_pkey: CREATE UNIQUE INDEX service_credential_pkey ON qpanel.service_credential USING btree (id)
@@ -722,10 +736,12 @@ trigger secret.secret_audit_created: CREATE TRIGGER secret_audit_created AFTER I
 trigger secret.secret_audit_removed: CREATE TRIGGER secret_audit_removed AFTER DELETE ON qpanel.secret FOR EACH ROW EXECUTE FUNCTION audit_secret_change()
 trigger secret.secret_audit_replaced: CREATE TRIGGER secret_audit_replaced AFTER UPDATE ON qpanel.secret FOR EACH ROW WHEN (((old.ciphertext IS DISTINCT FROM new.ciphertext) OR (old.iv IS DISTINCT FROM new.iv) OR (old.auth_tag IS DISTINCT FROM new.auth_tag))) EXECUTE FUNCTION audit_secret_change()
 trigger secret.secret_set_updated_at: CREATE TRIGGER secret_set_updated_at BEFORE UPDATE ON qpanel.secret FOR EACH ROW EXECUTE FUNCTION set_updated_at()
+trigger server.server_delete_unheld_reverse_dns: CREATE TRIGGER server_delete_unheld_reverse_dns AFTER UPDATE OF public_ipv4, public_ipv6 ON qpanel.server FOR EACH ROW EXECUTE FUNCTION delete_unheld_reverse_dns()
 trigger server.server_set_updated_at: CREATE TRIGGER server_set_updated_at BEFORE UPDATE ON qpanel.server FOR EACH ROW EXECUTE FUNCTION set_updated_at()
 trigger server_disk.server_disk_set_updated_at: CREATE TRIGGER server_disk_set_updated_at BEFORE UPDATE ON qpanel.server_disk FOR EACH ROW EXECUTE FUNCTION set_updated_at()
 trigger server_gpu.server_gpu_set_updated_at: CREATE TRIGGER server_gpu_set_updated_at BEFORE UPDATE ON qpanel.server_gpu FOR EACH ROW EXECUTE FUNCTION set_updated_at()
 trigger server_raid_group.server_raid_group_set_updated_at: CREATE TRIGGER server_raid_group_set_updated_at BEFORE UPDATE ON qpanel.server_raid_group FOR EACH ROW EXECUTE FUNCTION set_updated_at()
+trigger server_reverse_dns.server_reverse_dns_set_updated_at: CREATE TRIGGER server_reverse_dns_set_updated_at BEFORE UPDATE ON qpanel.server_reverse_dns FOR EACH ROW EXECUTE FUNCTION set_updated_at()
 trigger service.service_set_updated_at: CREATE TRIGGER service_set_updated_at BEFORE UPDATE ON qpanel.service FOR EACH ROW EXECUTE FUNCTION set_updated_at()
 trigger service_credential.service_credential_delete_secret: CREATE TRIGGER service_credential_delete_secret AFTER DELETE ON qpanel.service_credential FOR EACH ROW EXECUTE FUNCTION delete_owned_secret()
 trigger service_credential.service_credential_set_updated_at: CREATE TRIGGER service_credential_set_updated_at BEFORE UPDATE ON qpanel.service_credential FOR EACH ROW EXECUTE FUNCTION set_updated_at()
