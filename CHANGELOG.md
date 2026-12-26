@@ -10,6 +10,13 @@ A new migration is a change to every service that installs the package: it reach
 
 ## [Unreleased]
 
+## [0.24.0] - 2026-12-26
+
+### Added
+
+- Migration `20261226235000-server-monthly-price-currency`: `server` gains `monthly_price_currency`, `eur` (the default), `usd`,
+  `gbp` or `chf`.
+
 ## [0.23.0] - 2026-12-26
 
 ### Added
