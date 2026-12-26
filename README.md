@@ -167,6 +167,7 @@ second kept by a `BEFORE UPDATE` trigger. The tables follow the workspace's
 | `…20261226200000-create-page-note` | `page_note` holds the note of one page of the panel, keyed by the page's path (starting with `/`), its body never empty |
 | `…20261226210000-server-public-ipv6-prefix` | `server.public_ipv6` also takes a prefix length, such as `2001:db8::/64` |
 | `…20261226230000-server-renewal-date` | `server` gains an optional `renewal_date`, the day its `renewal_months` count from |
+| `…20261226235000-server-monthly-price-currency` | `server.monthly_price_currency`, the currency of its monthly price: `eur` (the default), `usd`, `gbp` or `chf` |
 
 A table that owns a secret (`db_account`, `app_database_user`, `datacenter_provider`) has an `AFTER DELETE` trigger that deletes its `secret` row, so a
 deleted account leaves no ciphertext behind. Foreign keys that point at a parent that owns its children cascade; every other one

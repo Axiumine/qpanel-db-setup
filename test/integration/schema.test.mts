@@ -2814,6 +2814,19 @@ describe('the hardware and price of a server', () => {
     await rejected(set(column, under), '23514', constraint)
   })
 
+  it('prices a month in euro unless another currency is said', async () => {
+    const currency = sql<{ currency: string }>`SELECT monthly_price_currency AS currency FROM qpanel.server`
+    expect(await one(currency)).toEqual({ currency: 'eur' })
+
+    for (const other of ['usd', 'gbp', 'chf']) {
+      await accepted(sql`UPDATE qpanel.server SET monthly_price_currency = ${other}`)
+      expect(await one(currency)).toEqual({ currency: other })
+    }
+
+    await rejected(sql`UPDATE qpanel.server SET monthly_price_currency = 'jpy'`, '22P02')
+    await rejected(sql`UPDATE qpanel.server SET monthly_price_currency = NULL`, '23502')
+  })
+
   it('names an ISO image that exists', async () => {
     await rejected(sql`UPDATE qpanel.server SET id_iso_image = uuidv7()`, '23503', 'id_iso_image')
   })

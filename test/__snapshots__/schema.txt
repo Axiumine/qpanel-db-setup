@@ -228,6 +228,7 @@ column server.id: uuid, not null, default uuidv7()
 column server.id_datacenter: uuid, not null
 column server.id_iso_image: uuid, null
 column server.monthly_price_cents: integer, null
+column server.monthly_price_currency: currency, not null, default 'eur'::currency
 column server.name: citext, not null
 column server.notes: text, null
 column server.private_ipv4: inet[], not null, default '{}'::inet[]
@@ -544,6 +545,7 @@ constraint subdomain.subdomain_pkey: PRIMARY KEY (id)
 constraint subdomain_app_database.id_app_database_user: FOREIGN KEY (id_app_database_user) REFERENCES app_database_user(id) ON DELETE CASCADE
 constraint subdomain_app_database.id_subdomain: FOREIGN KEY (id_subdomain) REFERENCES subdomain(id) ON DELETE CASCADE
 constraint subdomain_app_database.subdomain_app_database_pkey: PRIMARY KEY (id_subdomain, id_app_database_user)
+enum currency: eur, usd, gbp, chf
 enum db_engine: mongodb, redis, postgres, mysql
 enum db_topology: standalone, replica_set, sharded, cluster, sentinel
 enum disk_technology: hdd, sata, nvme
