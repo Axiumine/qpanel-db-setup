@@ -3023,6 +3023,39 @@ describe('datacenter_detail_map_view', () => {
   })
 })
 
+describe('page_note', () => {
+  const note = (page: string, body = 'call back'): RawBuilder<unknown> =>
+    sql`INSERT INTO qpanel.page_note (page, body) VALUES (${page}, ${body})`
+
+  it('holds one stamped note per page', async () => {
+    await accepted(note('/clients'))
+    await accepted(note('/domains'))
+
+    expect(
+      await one(sql<{ stamped: boolean }>`
+        SELECT bool_and(created_at <= now() AND updated_at <= now()) AS stamped FROM qpanel.page_note
+      `)
+    ).toEqual({ stamped: true })
+    await rejected(note('/clients'), '23505', 'page_note_pkey')
+  })
+
+  it('names its page by a path', async () => {
+    await rejected(note('clients'), '23514', 'page_note_page_path')
+    await accepted(note('/'))
+  })
+
+  it('is never empty', async () => {
+    await rejected(note('/', ''), '23514', 'page_note_body_not_empty')
+  })
+
+  it('is read and written by the app role, which cannot truncate it', async () => {
+    await accepted(note('/audit'), app)
+    await accepted(sql`UPDATE qpanel.page_note SET body = 'done'`, app)
+    await rejected(sql`TRUNCATE qpanel.page_note`, '42501', undefined, app)
+    await accepted(sql`DELETE FROM qpanel.page_note`, app)
+  })
+})
+
 describe('datacenter_provider', () => {
   const provider = (name: string, secretId: string | null = null): Promise<string> =>
     id(sql`INSERT INTO qpanel.datacenter_provider (name, id_secret) VALUES (${name}, ${secretId}) RETURNING id`)
