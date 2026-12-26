@@ -28,12 +28,12 @@
 # datastores. The runner hosts may lack psql and redis-cli, so every client runs inside the
 # datastore's own image.
 #
-#   PostgreSQL  a `services:` container. `sql/bootstrap.sql -v env=test` runs TWICE to show it is
+#   PostgreSQL  a `docker run` container (parent ADR-099). `sql/bootstrap.sql -v env=test` runs TWICE to show it is
 #               idempotent, and then the roles and the database owner are asserted. Further down,
 #               `yarn migrate:up --test` applies the migrations to it, and the integration tests
 #               (`yarn test:cov` on a pull request, `yarn test:mutation` on a tag) revert and replay them against it.
 #   Redis       a three-master cluster in one `docker run` container whose three ports are published on
-#               127.0.0.1 (a `services:` entry cannot run three nodes). `redis/bootstrap-acl.sh`
+#               127.0.0.1 (one `docker run`, started again on other ports if one is taken). `redis/bootstrap-acl.sh`
 #               creates the `qpanel_dev` ACL user on every node, and its own DRYRUN checks must pass.
 #               The same cluster, as that user, is what the integration tests of the `keygrip` commands
 #               (`test/integration/keygrip.test.mts`) run against: the REDIS_* variables are exported to
@@ -110,25 +110,8 @@ jobs:
       coverage_run: ${{ steps.tested.outputs.coverage_run }}
     env:
       # The datastores are set up for the tests of a pull request and for the mutation run of a tag. On a push to main no step
-      # fills or uses them: GitHub still starts the PostgreSQL `services:` container, which no step condition can skip.
+      # starts, fills or uses them.
       DATASTORES: ${{ github.event_name == 'pull_request' || startsWith(github.ref, 'refs/tags/v') }}
-    services:
-      postgres:
-        # PostgreSQL 18, as on the owner's servers (18.7 today): the migrations use `uuidv7()`, which 18 introduced.
-        image: postgres:18.7@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
-        env:
-          POSTGRES_PASSWORD: ${{ format('{0}-{1}', github.run_id, github.run_attempt) }}
-        # A container port with no host port publishes to a random free one, so two jobs on one
-        # runner host never collide. It is read back as job.services.postgres.ports['5432'].
-        # Bound to the loopback address of the runner host, so no other machine can reach the throwaway superuser (S-36); the host port
-        # is still a random free one.
-        ports:
-          - 127.0.0.1::5432
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 20
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -147,18 +130,6 @@ jobs:
             echo "::add-mask::$value"
             echo "$name=$value" >> "$GITHUB_ENV"
           done
-
-      # The service container starts before any step, so it starts with the guessable value above. From here the superuser has a
-      # password of this run that no file holds (S-36). Nothing needs it: every superuser command goes through `docker exec`
-      # over the container's local socket.
-      - name: Give the PostgreSQL superuser a password of this run (S-36)
-        env:
-          PG_CONTAINER: ${{ job.services.postgres.id }}
-        run: |
-          set -euo pipefail
-          password="$(openssl rand -hex 24)"
-          echo "::add-mask::$password"
-          docker exec "$PG_CONTAINER" psql -U postgres -v ON_ERROR_STOP=1 -q -c "ALTER ROLE postgres PASSWORD '$password'"
 
       - name: Is there a package yet
         id: scaffold
@@ -208,6 +179,53 @@ jobs:
           fi
 
       # ---------------------------------------------------------------------------------------
+      # PostgreSQL 18.7, as on the owner's servers, thrown away with the job. A step starts it, not a `services:` entry (parent
+      # ADR-099): a rootless dockerd picks the random host port of `127.0.0.1::5432` inside its own network namespace, where
+      # what the runner host already holds is not seen. The bind on the host then fails with "address already in use", and
+      # a `services:` entry fails the whole job before any step. Here the start is tried again: dockerd goes on to another
+      # port. The port is bound to the loopback address of the runner host only, and the superuser gets a password of this
+      # run that no file holds (S-36): every superuser command runs inside the container, over its local socket.
+      # ---------------------------------------------------------------------------------------
+      - name: Start the throwaway PostgreSQL
+        if: env.DATASTORES == 'true' && steps.docs.outputs.docs_only != 'true'
+        run: |
+          set -euo pipefail
+          image='postgres:18.7@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328'
+          name="qpanel-ci-pg-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          echo "PG_CONTAINER=$name" >> "$GITHUB_ENV"
+          POSTGRES_PASSWORD="$(openssl rand -hex 24)"
+          export POSTGRES_PASSWORD
+          echo "::add-mask::$POSTGRES_PASSWORD"
+
+          for attempt in $(seq 1 10); do
+            if docker run -d --name "$name" -e POSTGRES_PASSWORD -p 127.0.0.1::5432 "$image" > /dev/null; then
+              break
+            fi
+            docker rm -f -v "$name" > /dev/null 2>&1 || true
+            if [ "$attempt" = 10 ]; then
+              echo 'PostgreSQL did not start in 10 attempts' >&2
+              exit 1
+            fi
+            echo "::warning::PostgreSQL did not start, attempt $attempt of 10: trying again"
+            sleep 2
+          done
+
+          # Over TCP: the server the image runs while it makes the cluster listens on the local socket only.
+          for attempt in $(seq 1 120); do
+            if docker exec "$name" pg_isready -U postgres -h 127.0.0.1 -q; then
+              break
+            fi
+            if [ "$attempt" = 120 ]; then
+              echo 'PostgreSQL did not answer' >&2
+              docker logs "$name" >&2 || true
+              exit 1
+            fi
+            sleep 1
+          done
+          port="$(docker port "$name" 5432/tcp | head -n 1 | sed 's/.*://')"
+          echo "PG_HOST_PORT=$port" >> "$GITHUB_ENV"
+
+      # ---------------------------------------------------------------------------------------
       # PostgreSQL: sql/bootstrap.sql, twice.
       #
       # Through `docker exec -i <container> psql … -f -` with the file on stdin: the runner host
@@ -218,7 +236,7 @@ jobs:
       - name: Bootstrap PostgreSQL, first run (sql/bootstrap.sql -v env=test)
         if: env.DATASTORES == 'true' && steps.docs.outputs.docs_only != 'true'
         run: >-
-          docker exec -i ${{ job.services.postgres.id }}
+          docker exec -i "$PG_CONTAINER"
           psql -U postgres -v ON_ERROR_STOP=1 -v env=test
           -v migrator_password="$CI_MIGRATOR_PASSWORD" -v app_password="$CI_APP_PASSWORD"
           -v backup_password="$CI_BACKUP_PASSWORD"
@@ -229,13 +247,13 @@ jobs:
       - name: Drift the app role's connection limit, so the second run has something to correct
         if: github.event_name == 'pull_request' && steps.docs.outputs.docs_only != 'true'
         run: >-
-          docker exec -i ${{ job.services.postgres.id }}
+          docker exec -i "$PG_CONTAINER"
           psql -U postgres -v ON_ERROR_STOP=1 -c "ALTER ROLE qpanel_test_app CONNECTION LIMIT 7"
 
       - name: Bootstrap PostgreSQL, second run (idempotent)
         if: github.event_name == 'pull_request' && steps.docs.outputs.docs_only != 'true'
         run: >-
-          docker exec -i ${{ job.services.postgres.id }}
+          docker exec -i "$PG_CONTAINER"
           psql -U postgres -v ON_ERROR_STOP=1 -v env=test
           -v migrator_password="$CI_MIGRATOR_PASSWORD" -v app_password="$CI_APP_PASSWORD"
           -v backup_password="$CI_BACKUP_PASSWORD"
@@ -243,8 +261,6 @@ jobs:
 
       - name: Assert the roles, the database owner and the privileges
         if: github.event_name == 'pull_request' && steps.docs.outputs.docs_only != 'true'
-        env:
-          PG_CONTAINER: ${{ job.services.postgres.id }}
         run: |
           set -euo pipefail
 
@@ -409,8 +425,6 @@ jobs:
       # environment of the same throwaway server, after the assertions that count the roles of env=test.
       - name: Bootstrap without backup_password (the services' CI)
         if: github.event_name == 'pull_request' && steps.docs.outputs.docs_only != 'true'
-        env:
-          PG_CONTAINER: ${{ job.services.postgres.id }}
         run: |
           set -euo pipefail
           docker exec -i "$PG_CONTAINER" psql -U postgres -v ON_ERROR_STOP=1 -v env=staging \
@@ -440,24 +454,34 @@ jobs:
           set -euo pipefail
           image='redis:8.10.3@sha256:91cc9227bca4d2f717b1ad33d2ebba8127c16b0c2ca731dd9e6010d7629227a5'
           prefix="qpanel-ci-redis-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-          base=$((12000 + (GITHUB_RUN_ID % 100) * 10))
-          {
-            echo "REDIS_CI_PREFIX=$prefix"
-            echo "REDIS_CI_BASE=$base"
-          } >> "$GITHUB_ENV"
+          echo "REDIS_CI_PREFIX=$prefix" >> "$GITHUB_ENV"
 
-          docker run -d --name "$prefix" \
-            -p "127.0.0.1:$((base + 1)):$((base + 1))" -p "127.0.0.1:$((base + 2)):$((base + 2))" -p "127.0.0.1:$((base + 3)):$((base + 3))" \
-            "$image" sh -c '
-              for i in 1 2 3; do
-                port=$(($0 + i))
-                printf "%s\n" "port $port" "bind 0.0.0.0" "protected-mode no" "cluster-enabled yes" \
-                  "cluster-announce-ip 127.0.0.1" "cluster-config-file /data/nodes-$port.conf" "cluster-node-timeout 5000" \
-                  "appendonly no" "save \"\"" "requirepass $1" "masterauth $1" > "/tmp/redis-$port.conf"
-                redis-server "/tmp/redis-$port.conf" &
-              done
-              wait
-            ' "$base" "$CI_REDIS_PASSWORD" > /dev/null
+          # The ports come from the run id. Another job of this host, or a container a killed job left, may hold one of them
+          # ("address already in use"): then the next block of ten is tried.
+          for try in $(seq 0 9); do
+            base=$((12000 + (GITHUB_RUN_ID + try) % 100 * 10))
+            if docker run -d --name "$prefix" \
+              -p "127.0.0.1:$((base + 1)):$((base + 1))" -p "127.0.0.1:$((base + 2)):$((base + 2))" -p "127.0.0.1:$((base + 3)):$((base + 3))" \
+              "$image" sh -c '
+                for i in 1 2 3; do
+                  port=$(($0 + i))
+                  printf "%s\n" "port $port" "bind 0.0.0.0" "protected-mode no" "cluster-enabled yes" \
+                    "cluster-announce-ip 127.0.0.1" "cluster-config-file /data/nodes-$port.conf" "cluster-node-timeout 5000" \
+                    "appendonly no" "save \"\"" "requirepass $1" "masterauth $1" > "/tmp/redis-$port.conf"
+                  redis-server "/tmp/redis-$port.conf" &
+                done
+                wait
+              ' "$base" "$CI_REDIS_PASSWORD" > /dev/null; then
+              break
+            fi
+            docker rm -f -v "$prefix" > /dev/null 2>&1 || true
+            if [ "$try" = 9 ]; then
+              echo 'the Redis cluster did not start on any of ten port blocks' >&2
+              exit 1
+            fi
+            echo "::warning::the Redis cluster did not start on ports $((base + 1))-$((base + 3)): trying the next block"
+          done
+          echo "REDIS_CI_BASE=$base" >> "$GITHUB_ENV"
 
           for i in 1 2 3; do
             for attempt in $(seq 1 30); do
@@ -577,12 +601,10 @@ jobs:
       # passwords are the job's own throwaway ones, and the published port is only known here.
       - name: Point the package at the throwaway PostgreSQL
         if: env.DATASTORES == 'true' && steps.docs.outputs.docs_only != 'true'
-        env:
-          PG_PORT: ${{ job.services.postgres.ports['5432'] }}
         run: |
           {
-            echo "DATABASE_MIGRATOR_URL_TEST=postgresql://qpanel_test_migrator:${CI_MIGRATOR_PASSWORD}@127.0.0.1:${PG_PORT}/qpanel_test?sslmode=disable"
-            echo "DATABASE_URL_TEST=postgresql://qpanel_test_app:${CI_APP_PASSWORD}@127.0.0.1:${PG_PORT}/qpanel_test?sslmode=disable"
+            echo "DATABASE_MIGRATOR_URL_TEST=postgresql://qpanel_test_migrator:${CI_MIGRATOR_PASSWORD}@127.0.0.1:${PG_HOST_PORT:?}/qpanel_test?sslmode=disable"
+            echo "DATABASE_URL_TEST=postgresql://qpanel_test_app:${CI_APP_PASSWORD}@127.0.0.1:${PG_HOST_PORT:?}/qpanel_test?sslmode=disable"
           } >> "$GITHUB_ENV"
 
       # The Redis cluster above, as the `qpanel_dev` user that redis/bootstrap-acl.sh created on it, for the Keygrip commands'
@@ -617,8 +639,6 @@ jobs:
       # the loopback address, so the container's own address is used).
       - name: The backup role dumps a database migrated before it existed
         if: github.event_name == 'pull_request' && steps.docs.outputs.docs_only != 'true' && steps.scaffold.outputs.present == 'true'
-        env:
-          PG_CONTAINER: ${{ job.services.postgres.id }}
         run: |
           set -euo pipefail
 
@@ -713,8 +733,6 @@ jobs:
       # limit of 5 connections is raised in this throwaway server only.
       - name: A database for every Stryker worker
         if: startsWith(github.ref, 'refs/tags/v') && steps.docs.outputs.docs_only != 'true' && steps.scripts.outputs.mutation == 'true'
-        env:
-          PG_CONTAINER: ${{ job.services.postgres.id }}
         run: |
           set -euo pipefail
           QPANEL_TEST_WORKERS=4
@@ -732,14 +750,16 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v') && steps.docs.outputs.docs_only != 'true' && steps.scripts.outputs.mutation == 'true'
         run: yarn test:mutation
 
-      # The cluster is thrown away whatever happened above, cancelled and failed runs included.
-      # The PostgreSQL service container is the runner's to remove.
-      - name: Remove the Redis cluster
+      # The datastores are thrown away whatever happened above, cancelled and failed runs included. `-v` takes the data volumes
+      # their images declare with them.
+      - name: Remove the throwaway datastores
         if: always()
         run: |
-          if [ -n "${REDIS_CI_PREFIX:-}" ]; then
-            docker rm -f "$REDIS_CI_PREFIX" > /dev/null 2>&1 || true
-          fi
+          for name in "${PG_CONTAINER:-}" "${REDIS_CI_PREFIX:-}"; do
+            if [ -n "$name" ]; then
+              docker rm -f -v "$name" > /dev/null 2>&1 || true
+            fi
+          done
 
   # ---------------------------------------------------------------------------------------
   # Qodana runs once per release, here, and nowhere else (parent ADR-057): inspections, SAST, license audit and the coverage

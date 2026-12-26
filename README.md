@@ -67,24 +67,23 @@ migration. No hand copy of a table.
 1. **A dev dependency** of the service: `"@axiumine/qpanel-db-setup": "^0.14.0"`. It pulls in
    `@axiumine/qpanel-common`, which a service has anyway. A new migration reaches a service's CI only after a release of
    this package and a range bump, like `qpanel-common`.
-2. **The job** has a PostgreSQL 18.7 `services:` container and throwaway passwords (the superuser's, the migrator's, the app's), then,
-   after `yarn install --immutable`:
+2. **The job** starts a throwaway PostgreSQL 18.7 with `docker run`, not as a `services:` entry (parent ADR-099; a `gates.yml`
+   of this workspace has the step, which sets `PG_CONTAINER` and `PG_HOST_PORT`), and has throwaway passwords (the migrator's,
+   the app's), then, after `yarn install --immutable`:
 
    ```yaml
    - name: Bootstrap PostgreSQL (sql/bootstrap.sql -v env=test)
      run: >-
-       docker exec -i ${{ job.services.postgres.id }}
+       docker exec -i "$PG_CONTAINER"
        psql -U postgres -v ON_ERROR_STOP=1 -v env=test
        -v migrator_password="$CI_MIGRATOR_PASSWORD" -v app_password="$CI_APP_PASSWORD"
        -f - < node_modules/@axiumine/qpanel-db-setup/sql/bootstrap.sql
 
    - name: Point the service at the throwaway PostgreSQL
-     env:
-       PG_PORT: ${{ job.services.postgres.ports['5432'] }}
      run: |
        {
-         echo "DATABASE_MIGRATOR_URL_TEST=postgresql://qpanel_test_migrator:${CI_MIGRATOR_PASSWORD}@127.0.0.1:${PG_PORT}/qpanel_test?sslmode=disable"
-         echo "DATABASE_URL_TEST=postgresql://qpanel_test_app:${CI_APP_PASSWORD}@127.0.0.1:${PG_PORT}/qpanel_test?sslmode=disable"
+         echo "DATABASE_MIGRATOR_URL_TEST=postgresql://qpanel_test_migrator:${CI_MIGRATOR_PASSWORD}@127.0.0.1:${PG_HOST_PORT:?}/qpanel_test?sslmode=disable"
+         echo "DATABASE_URL_TEST=postgresql://qpanel_test_app:${CI_APP_PASSWORD}@127.0.0.1:${PG_HOST_PORT:?}/qpanel_test?sslmode=disable"
        } >> "$GITHUB_ENV"
 
    - name: Apply the migrations
