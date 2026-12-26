@@ -2987,6 +2987,57 @@ describe('server_raid_group', () => {
   })
 })
 
+describe('server_reverse_dns', () => {
+  let serverId: string
+
+  beforeEach(async () => {
+    serverId = await server(await datacenter())
+  })
+
+  const named = (address: string, name: string, on: string = serverId): RawBuilder<unknown> => sql`
+    INSERT INTO qpanel.server_reverse_dns (id_server, address, name) VALUES (${on}, ${address}, ${name})
+  `
+
+  it('takes a name for each address, a single host or a network, and one name for several', async () => {
+    await accepted(named('203.0.113.5', 'web1.example.com'), app)
+    await accepted(named('2001:db8::/64', 'web1.example.com'), app)
+    await accepted(named('2001:db8::1', 'web1.example.com'), app)
+
+    expect(await count('server_reverse_dns')).toBe(3)
+  })
+
+  it('refuses a second name for an address however it is written, an empty or too long name, no address and no server', async () => {
+    const nothing = '01900000-0000-7000-8000-000000000000'
+    await accepted(named('2001:db8::1', 'web1.example.com'))
+
+    await rejected(named('2001:0DB8:0000::0001', 'web2.example.com'), '23505', 'server_reverse_dns_id_server_address_unique')
+    await rejected(named('203.0.113.5', ''), '23514', 'server_reverse_dns_name_length')
+    await rejected(named('203.0.113.5', 'a'.repeat(254)), '23514', 'server_reverse_dns_name_length')
+    await rejected(named('localhost', 'web1.example.com'), '22P02')
+    await rejected(named('203.0.113.5', 'web1.example.com', nothing), '23503', 'id_server')
+  })
+
+  it('drops the name of an address that leaves the public lists, and keeps the others', async () => {
+    await accepted(sql`UPDATE qpanel.server SET public_ipv4 = '{203.0.113.5}', public_ipv6 = '{2001:db8::/64}'`, app)
+    await accepted(named('203.0.113.5', 'web1.example.com'))
+    await accepted(named('2001:db8::/64', 'web1.example.com'))
+
+    await accepted(sql`UPDATE qpanel.server SET public_ipv4 = '{203.0.113.6}'`, app)
+
+    expect(await one(sql<{ address: string }>`SELECT address::text FROM qpanel.server_reverse_dns`)).toEqual({
+      address: '2001:db8::/64'
+    })
+    expect(await count('server_reverse_dns')).toBe(1)
+  })
+
+  it('goes with its server', async () => {
+    await accepted(named('203.0.113.5', 'web1.example.com'))
+    await accepted(sql`DELETE FROM qpanel.server`)
+
+    expect(await count('server_reverse_dns')).toBe(0)
+  })
+})
+
 describe('the GEO Region of a datacenter', () => {
   const insert = (values: {
     name: string

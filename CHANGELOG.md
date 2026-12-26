@@ -10,6 +10,13 @@ A new migration is a change to every service that installs the package: it reach
 
 ## [Unreleased]
 
+## [0.27.0] - 2026-12-26
+
+### Added
+
+- Migration `20261227010000-server-reverse-dns`: the table `server_reverse_dns`, the reverse DNS name of a server's public
+  address, one per address at most. A name goes when its address leaves the server's public lists.
+
 ## [0.26.0] - 2026-12-26
 
 ### Added
