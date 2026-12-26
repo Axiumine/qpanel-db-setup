@@ -13,16 +13,16 @@ export default {
     related: false
   },
   coverageAnalysis: 'perTest',
-  reporters: ['clear-text', 'progress', 'html'],
+  // `json` is what scripts/mutation-infra-check.mjs reads, straight after the run (`yarn test:mutation`).
+  reporters: ['clear-text', 'progress', 'html', 'json'],
+  jsonReporter: { fileName: 'reports/mutation/mutation.json' },
   /**
-   * ⚠️ 1, and it is not a tuning oversight. The integration tests run against ONE real database
-   * (qpanel_test) and each file resets it by reverting and replaying every migration. Two Stryker workers
-   * are two processes dropping and re-creating the same tables at the same time: the second wipes the first
-   * mid-replay, and both report failures that have nothing to do with the mutant under test. Overload of
-   * that kind does not read as a broken run, it reads as a HIGH score, because Stryker records a mutant
-   * whose test failed as killed.
+   * ⚠️ Above 1 only with a database for every worker: the integration tests reset the database they run against, and a
+   * worker that drops another's tables makes a test fail, which Stryker records as a killed mutant. `QPANEL_TEST_WORKERS`
+   * says how many workers there are databases for (gates.yml makes them; test/support/workerDatabase.mts hands them out).
+   * Unset, as on a workstation with one `qpanel_test`, there is one worker.
    */
-  concurrency: 1,
+  concurrency: Number(process.env.QPANEL_TEST_WORKERS ?? 1),
   timeoutMS: 120000,
   // Mutation score is a release gate: `break` fails the run (exit 1) below this score, which is what
   // the mutation job of a `v*` tag keys off. Never lower it to make a run pass: add the missing assertion.

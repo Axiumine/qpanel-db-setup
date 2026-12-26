@@ -12,6 +12,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { createMigrator } from '../../src/migrator.mts'
 import { describeSchema, openMigratorDatabase, resetTestDatabase } from '../support/db.mts'
 import { requireEnv } from '../support/env.mts'
+import { withBuildLock } from '../support/workerDatabase.mts'
 
 // What a service's CI gets: the PACKED tarball, installed under a node_modules folder, and nothing else. The
 // repo runs its .mts files as they are, and Node refuses to strip types from a file under node_modules
@@ -72,7 +73,11 @@ beforeAll(async () => {
   mkdirSync(packed)
 
   // The real thing: `npm pack` runs `prepack`, which is `yarn run build`, and writes the tarball.
-  await run('npm', ['pack', '--pack-destination', packed], { cwd: ROOT, env: process.env, timeout: 100_000 })
+  // Locked: it rewrites `dist/` in the repo, which Stryker's workers share. `requireEnv` first loads the env files.
+  requireEnv('DATABASE_URL_TEST')
+  await withBuildLock(() =>
+    run('npm', ['pack', '--pack-destination', packed], { cwd: ROOT, env: process.env, timeout: 100_000 })
+  )
   const [tarball] = readdirSync(packed)
   expect(tarball, 'npm pack wrote no tarball').toBeDefined()
   const tarballPath = join(packed, tarball ?? '')
@@ -94,7 +99,7 @@ beforeAll(async () => {
   bin = join(installed, 'dist', 'src', 'bin.mjs')
 
   role = (await sql<{ role: string }>`SELECT current_user AS role`.execute(db)).rows[0]?.role ?? ''
-}, 120_000)
+}, 240_000)
 
 afterAll(async () => {
   await db.destroy()

@@ -97,6 +97,11 @@ repo layout. `create` refuses to run from a copy under `node_modules`.
 
 - **Node runs the `.mts` files directly** (native type stripping): imports need the `.mts` extension, and `tsconfig.json` has
   `erasableSyntaxOnly`, so no `enum`, no namespace, no parameter properties.
+- ⚠️ **Stryker runs several workers only where each has a database of its own.** gates.yml sets `QPANEL_TEST_WORKERS` and
+  creates `qpanel_test_w1` and up as copies of `qpanel_test`; `test/support/workerDatabase.mts` hands one to each test file.
+  Whatever else two workers could share needs the same care: the package test builds under a lock, because `yarn build`
+  rewrites the sandbox's one `dist/`, and a `pg_stat_activity` query filters on `current_database()`. A collision shows as a
+  higher score, never as a red run, so `scripts/mutation-infra-check.mjs` reads the report afterwards (parent ADR-026).
 - **Env files are found by walking up from the working directory** (`test/support/env.mts`), so the tests work from Stryker's
   sandbox, which is below the repo. `.env` is kept out of the sandbox (`ignorePatterns`); the tests load it from the real tree.
 - **The CLI run by hand (`yarn migrate:up --test`) reads only the files at and above the checkout**, so a linked worktree with no env

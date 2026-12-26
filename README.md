@@ -376,7 +376,9 @@ database. `test/integration/package.test.mts` runs `npm pack` (which builds `dis
 runs the installed bin's `migrate status|up|down` against `qpanel_test`, then compares the schema it left with the committed snapshot; it
 needs `npm`, `yarn` and `tar` on the PATH. The Keygrip tests (`test/integration/keygrip.test.mts`) also need the Redis variables of the workspace's shared env
 layer, as `qpanel_dev`: `test/support/redis.mts` refuses any other user, works under `qpanel_dev:test:<run id>:` and deletes only
-the keys it saw (the ACL has no `SCAN`). `yarn test:mutation` (Stryker, break at 100) is run by CI on a `v*` tag only, never by hand.
+the keys it saw (the ACL has no `SCAN`). `yarn test:mutation` (Stryker, break at 100) is run by CI on a `v*` tag only, never by hand. CI runs
+4 Stryker workers, each on a database of its own, and then checks that no mutant was killed by the infrastructure
+(docs/traps.md, "Running the tests").
 
 The git hooks (`.githooks/`, armed by `yarn install`) run no test (owner, 2026-12-22): `pre-commit` runs the secret guard and
 lint of the staged files, `pre-push` lint and typecheck. `.github/workflows/gates.yml` runs those again, semgrep, trivy, the tests with 100%
