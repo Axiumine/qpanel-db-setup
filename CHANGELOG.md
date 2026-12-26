@@ -21,6 +21,11 @@ A new migration is a change to every service that installs the package: it reach
   migration before the service starts. Reverting it writes each provider's name back and drops the table, with the websites,
   user names and passwords it held.
 
+### Changed
+
+- `@axiumine/qpanel-common` `^0.24.0` (was `^0.18.1`): `master-key rewrap` knows the purpose of a provider's password and re-wraps
+  it; an older library refuses a purpose it does not know.
+
 ## [0.17.0] - 2026-12-24
 
 ### Added
