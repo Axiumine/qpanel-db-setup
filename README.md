@@ -114,7 +114,9 @@ against `qpanel_test`, as a service does.
 **Releases go by tag only** (parent ADR-027, as `qpanel-common`): bump `version`, update `CHANGELOG.md`, merge into `main`, push
 `main`, then push the tag `v<version>`. `.github/workflows/release.yml` publishes it:
 
-1. **gates**: `gates.yml`, called as a workflow, on the self-hosted runners;
+1. **gates**: `gates.yml`, called as a workflow, on the self-hosted runners. It runs no test (parent ADR-096): it fails unless
+   the tagged tree is the head of a pull request merged into `main` whose `gates` check passed, and Qodana reads the coverage
+   report that pull request run kept (90 days). Mutation testing runs here;
 2. **pack**, self-hosted: refuses a tag that is not `v<version of package.json>` or a commit that is not on `main`, builds the
    tarball, records its SHA-256 and uploads it as an artifact kept for one day;
 3. **publish**, on `ubuntu-24.04`, the only GitHub-hosted job: checks the SHA-256 and runs `npm publish` on the tarball with npm
@@ -390,9 +392,10 @@ the keys it saw (the ACL has no `SCAN`). `yarn test:mutation` (Stryker, break at
 (docs/traps.md, "Running the tests").
 
 The git hooks (`.githooks/`, armed by `yarn install`) run no test (owner, 2026-12-22): `pre-commit` runs the secret guard and
-lint of the staged files, `pre-push` lint and typecheck. `.github/workflows/gates.yml` runs those again, semgrep, trivy, the tests with 100%
-coverage on a pull request and on `main`, and proves `sql/bootstrap.sql` and `redis/bootstrap-acl.sh` against PostgreSQL 18.7
-and a Redis cluster. A `v*` tag adds the mutation score of 100 and Qodana (parent ADR-057); there is no local Qodana gate.
+lint of the staged files, `pre-push` lint and typecheck. `.github/workflows/gates.yml` runs those again, semgrep and trivy, on a pull request, on `main`
+and on a tag. On a pull request alone (parent ADR-096) it runs the tests with 100% coverage and proves `sql/bootstrap.sql` and
+`redis/bootstrap-acl.sh` against PostgreSQL 18.7 and a Redis cluster. A `v*` tag adds the mutation score of 100 and Qodana
+(parent ADR-057); there is no local Qodana gate.
 A Dependabot pull request runs its jobs on the CI runners outside the LAN (label `dependabot-ci`).
 
 A change that only adds or edits Markdown runs no gate and no CodeQL analysis in CI, and lint alone in `pre-push` (workspace
