@@ -10,6 +10,13 @@ A new migration is a change to every service that installs the package: it reach
 
 ## [Unreleased]
 
+## [0.19.1] - 2026-12-26
+
+### Changed
+
+- The same package as 0.19.0, which was never published: its release run failed in the mutation gate. The fix is in the
+  repository's own tests and CI (the gate now runs four workers, each on a database of its own) and ships no change to the package.
+
 ## [0.19.0] - 2026-12-26
 
 ### Added
