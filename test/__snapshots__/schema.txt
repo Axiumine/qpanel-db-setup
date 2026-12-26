@@ -450,7 +450,7 @@ constraint server.server_pkey: PRIMARY KEY (id)
 constraint server.server_private_ipv4: CHECK (((COALESCE(array_ndims(private_ipv4), 1) = 1) AND (cardinality(private_ipv4) <= 32) AND (array_position(private_ipv4, NULL::inet) IS NULL) AND ('0.0.0.0/0'::inet >>= ALL (private_ipv4)) AND (strpos(array_to_string(private_ipv4, ','::text), '/'::text) = 0)))
 constraint server.server_private_ipv6: CHECK (((COALESCE(array_ndims(private_ipv6), 1) = 1) AND (cardinality(private_ipv6) <= 32) AND (array_position(private_ipv6, NULL::inet) IS NULL) AND ('::/0'::inet >>= ALL (private_ipv6)) AND (strpos(array_to_string(private_ipv6, ','::text), '/'::text) = 0)))
 constraint server.server_public_ipv4: CHECK (((COALESCE(array_ndims(public_ipv4), 1) = 1) AND (cardinality(public_ipv4) <= 32) AND (array_position(public_ipv4, NULL::inet) IS NULL) AND ('0.0.0.0/0'::inet >>= ALL (public_ipv4)) AND (strpos(array_to_string(public_ipv4, ','::text), '/'::text) = 0)))
-constraint server.server_public_ipv6: CHECK (((COALESCE(array_ndims(public_ipv6), 1) = 1) AND (cardinality(public_ipv6) <= 32) AND (array_position(public_ipv6, NULL::inet) IS NULL) AND ('::/0'::inet >>= ALL (public_ipv6)) AND (strpos(array_to_string(public_ipv6, ','::text), '/'::text) = 0)))
+constraint server.server_public_ipv6: CHECK (((COALESCE(array_ndims(public_ipv6), 1) = 1) AND (cardinality(public_ipv6) <= 32) AND (array_position(public_ipv6, NULL::inet) IS NULL) AND ('::/0'::inet >>= ALL (public_ipv6))))
 constraint server.server_ram_gb_positive: CHECK ((ram_gb > 0))
 constraint server.server_renewal_months_allowed: CHECK ((renewal_months = ANY (ARRAY[1, 2, 4, 6, 12, 24, 36, 48])))
 constraint server_disk.id_server: FOREIGN KEY (id_server) REFERENCES server(id) ON DELETE CASCADE

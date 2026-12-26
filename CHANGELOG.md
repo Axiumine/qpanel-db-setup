@@ -10,6 +10,13 @@ A new migration is a change to every service that installs the package: it reach
 
 ## [Unreleased]
 
+## [0.22.0] - 2026-12-26
+
+### Changed
+
+- Migration `20261226210000-server-public-ipv6-prefix`: an entry of `server.public_ipv6` may carry a prefix length, such as
+  `2001:db8::/64`. The other address lists keep single hosts.
+
 ## [0.21.0] - 2026-12-26
 
 ### Added
