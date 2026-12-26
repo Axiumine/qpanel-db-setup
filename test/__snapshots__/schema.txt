@@ -235,6 +235,7 @@ column server.private_ipv6: inet[], not null, default '{}'::inet[]
 column server.public_ipv4: inet[], not null, default '{}'::inet[]
 column server.public_ipv6: inet[], not null, default '{}'::inet[]
 column server.ram_gb: integer, null
+column server.renewal_date: date, null
 column server.renewal_months: integer, null
 column server.updated_at: timestamp with time zone, not null, default now()
 column server_disk.created_at: timestamp with time zone, not null, default now()

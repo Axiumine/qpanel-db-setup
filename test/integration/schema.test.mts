@@ -2790,6 +2790,13 @@ describe('the hardware and price of a server', () => {
     await server(await datacenter())
   })
 
+  it('keeps the day it renews, with a period or without one, and only a real day', async () => {
+    await accepted(sql`UPDATE qpanel.server SET renewal_date = '2028-02-29'`)
+    await accepted(sql`UPDATE qpanel.server SET renewal_months = 12`)
+
+    await rejected(sql`UPDATE qpanel.server SET renewal_date = '2027-02-29'`, '22008')
+  })
+
   it.each([1, 2, 4, 6, 12, 24, 36, 48])('is renewed every %i months', async (months) => {
     await accepted(set('renewal_months', months))
   })

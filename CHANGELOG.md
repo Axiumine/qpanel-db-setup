@@ -10,6 +10,12 @@ A new migration is a change to every service that installs the package: it reach
 
 ## [Unreleased]
 
+## [0.23.0] - 2026-12-26
+
+### Added
+
+- Migration `20261226230000-server-renewal-date`: `server` gains an optional `renewal_date`, the day its renewals count from.
+
 ## [0.22.0] - 2026-12-26
 
 ### Changed
