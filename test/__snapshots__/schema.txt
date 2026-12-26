@@ -6,6 +6,7 @@ app role on client: DELETE, INSERT, SELECT, UPDATE
 app role on client_note: DELETE, INSERT, SELECT, UPDATE
 app role on datacenter: DELETE, INSERT, SELECT, UPDATE
 app role on datacenter_map_view: DELETE, INSERT, SELECT, UPDATE
+app role on datacenter_provider: DELETE, INSERT, SELECT, UPDATE
 app role on db_account: DELETE, INSERT, SELECT, UPDATE
 app role on db_instance: DELETE, INSERT, SELECT, UPDATE
 app role on db_instance_node: DELETE, INSERT, SELECT, UPDATE
@@ -95,11 +96,11 @@ column client_note.updated_at: timestamp with time zone, not null, default now()
 column datacenter.created_at: timestamp with time zone, not null, default now()
 column datacenter.geo_region: text, null
 column datacenter.id: uuid, not null, default uuidv7()
+column datacenter.id_datacenter_provider: uuid, null
 column datacenter.latitude: double precision, null
 column datacenter.longitude: double precision, null
 column datacenter.name: text, not null
 column datacenter.notes: text, null
-column datacenter.provider: text, null
 column datacenter.region: text, null
 column datacenter.updated_at: timestamp with time zone, not null, default now()
 column datacenter_map_view.created_at: timestamp with time zone, not null, default now()
@@ -108,6 +109,13 @@ column datacenter_map_view.latitude: double precision, not null
 column datacenter_map_view.longitude: double precision, not null
 column datacenter_map_view.updated_at: timestamp with time zone, not null, default now()
 column datacenter_map_view.zoom: smallint, not null
+column datacenter_provider.created_at: timestamp with time zone, not null, default now()
+column datacenter_provider.id: uuid, not null, default uuidv7()
+column datacenter_provider.id_secret: uuid, null
+column datacenter_provider.name: citext, not null
+column datacenter_provider.updated_at: timestamp with time zone, not null, default now()
+column datacenter_provider.username: text, null
+column datacenter_provider.website_url: text, null
 column db_account.auth_database: text, null
 column db_account.created_at: timestamp with time zone, not null, default now()
 column db_account.host_pattern: text, null, default '%'::text
@@ -344,11 +352,17 @@ constraint datacenter.datacenter_longitude_range: CHECK (((longitude >= ('-180':
 constraint datacenter.datacenter_name_unique: UNIQUE (name)
 constraint datacenter.datacenter_pkey: PRIMARY KEY (id)
 constraint datacenter.datacenter_region_required: CHECK (((region IS NOT NULL) OR (geo_region IS NOT NULL))) NOT VALID
+constraint datacenter.id_datacenter_provider: FOREIGN KEY (id_datacenter_provider) REFERENCES datacenter_provider(id) ON DELETE RESTRICT
 constraint datacenter_map_view.datacenter_map_view_latitude_range: CHECK (((latitude >= ('-90'::integer)::double precision) AND (latitude <= (90)::double precision)))
 constraint datacenter_map_view.datacenter_map_view_longitude_range: CHECK (((longitude >= ('-180'::integer)::double precision) AND (longitude <= (180)::double precision)))
 constraint datacenter_map_view.datacenter_map_view_pkey: PRIMARY KEY (id_admin)
 constraint datacenter_map_view.datacenter_map_view_zoom_range: CHECK (((zoom >= 0) AND (zoom <= 19)))
 constraint datacenter_map_view.id_admin: FOREIGN KEY (id_admin) REFERENCES admin(id) ON DELETE CASCADE
+constraint datacenter_provider.datacenter_provider_id_secret_unique: UNIQUE (id_secret)
+constraint datacenter_provider.datacenter_provider_name_unique: UNIQUE (name)
+constraint datacenter_provider.datacenter_provider_pkey: PRIMARY KEY (id)
+constraint datacenter_provider.datacenter_provider_website_url_scheme: CHECK ((website_url ~* '^https?://.'::text))
+constraint datacenter_provider.id_secret: FOREIGN KEY (id_secret) REFERENCES secret(id) ON DELETE RESTRICT
 constraint db_account.db_account_id_secret_unique: UNIQUE (id_secret)
 constraint db_account.db_account_pkey: PRIMARY KEY (id)
 constraint db_account.id_db_instance: FOREIGN KEY (id_db_instance) REFERENCES db_instance(id) ON DELETE CASCADE
@@ -526,9 +540,13 @@ index audit_event_pkey: CREATE UNIQUE INDEX audit_event_pkey ON qpanel.audit_eve
 index client_note_id_client_created_at_idx: CREATE INDEX client_note_id_client_created_at_idx ON qpanel.client_note USING btree (id_client, created_at DESC)
 index client_note_pkey: CREATE UNIQUE INDEX client_note_pkey ON qpanel.client_note USING btree (id)
 index client_pkey: CREATE UNIQUE INDEX client_pkey ON qpanel.client USING btree (id)
+index datacenter_id_datacenter_provider_idx: CREATE INDEX datacenter_id_datacenter_provider_idx ON qpanel.datacenter USING btree (id_datacenter_provider)
 index datacenter_map_view_pkey: CREATE UNIQUE INDEX datacenter_map_view_pkey ON qpanel.datacenter_map_view USING btree (id_admin)
 index datacenter_name_unique: CREATE UNIQUE INDEX datacenter_name_unique ON qpanel.datacenter USING btree (name)
 index datacenter_pkey: CREATE UNIQUE INDEX datacenter_pkey ON qpanel.datacenter USING btree (id)
+index datacenter_provider_id_secret_unique: CREATE UNIQUE INDEX datacenter_provider_id_secret_unique ON qpanel.datacenter_provider USING btree (id_secret)
+index datacenter_provider_name_unique: CREATE UNIQUE INDEX datacenter_provider_name_unique ON qpanel.datacenter_provider USING btree (name)
+index datacenter_provider_pkey: CREATE UNIQUE INDEX datacenter_provider_pkey ON qpanel.datacenter_provider USING btree (id)
 index db_account_id_db_instance_idx: CREATE INDEX db_account_id_db_instance_idx ON qpanel.db_account USING btree (id_db_instance)
 index db_account_id_secret_unique: CREATE UNIQUE INDEX db_account_id_secret_unique ON qpanel.db_account USING btree (id_secret)
 index db_account_pkey: CREATE UNIQUE INDEX db_account_pkey ON qpanel.db_account USING btree (id)
@@ -604,6 +622,8 @@ trigger client.client_set_updated_at: CREATE TRIGGER client_set_updated_at BEFOR
 trigger client_note.client_note_set_updated_at: CREATE TRIGGER client_note_set_updated_at BEFORE UPDATE ON qpanel.client_note FOR EACH ROW EXECUTE FUNCTION set_updated_at()
 trigger datacenter.datacenter_set_updated_at: CREATE TRIGGER datacenter_set_updated_at BEFORE UPDATE ON qpanel.datacenter FOR EACH ROW EXECUTE FUNCTION set_updated_at()
 trigger datacenter_map_view.datacenter_map_view_set_updated_at: CREATE TRIGGER datacenter_map_view_set_updated_at BEFORE UPDATE ON qpanel.datacenter_map_view FOR EACH ROW EXECUTE FUNCTION set_updated_at()
+trigger datacenter_provider.datacenter_provider_delete_secret: CREATE TRIGGER datacenter_provider_delete_secret AFTER DELETE ON qpanel.datacenter_provider FOR EACH ROW WHEN ((old.id_secret IS NOT NULL)) EXECUTE FUNCTION delete_owned_secret()
+trigger datacenter_provider.datacenter_provider_set_updated_at: CREATE TRIGGER datacenter_provider_set_updated_at BEFORE UPDATE ON qpanel.datacenter_provider FOR EACH ROW EXECUTE FUNCTION set_updated_at()
 trigger db_account.db_account_delete_secret: CREATE TRIGGER db_account_delete_secret AFTER DELETE ON qpanel.db_account FOR EACH ROW WHEN ((old.id_secret IS NOT NULL)) EXECUTE FUNCTION delete_owned_secret()
 trigger db_account.db_account_set_updated_at: CREATE TRIGGER db_account_set_updated_at BEFORE UPDATE ON qpanel.db_account FOR EACH ROW EXECUTE FUNCTION set_updated_at()
 trigger db_instance.db_instance_set_updated_at: CREATE TRIGGER db_instance_set_updated_at BEFORE UPDATE ON qpanel.db_instance FOR EACH ROW EXECUTE FUNCTION set_updated_at()

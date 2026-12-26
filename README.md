@@ -161,8 +161,9 @@ second kept by a `BEFORE UPDATE` trigger. The tables follow the workspace's
 | `…20261223120000-server-hardware-and-iso-images` | `iso_image` (the list of ISO images: a name unique ignoring case, an optional picture); `server` gains optional `cpu_count`, `ram_gb`, `monthly_price_cents`, `renewal_months` (1, 2, 4, 6, 12, 24, 36 or 48) and `id_iso_image`; `server_disk` (a server's disks in order, each a size in GB and `hdd`, `sata` or `nvme`) |
 | `…20261223123000-datacenter-geo-region` | `datacenter` gains `geo_region` (the name OpenStreetMap gives the place) with `latitude` and `longitude`, all three or none, and needs `region` or `geo_region` (`NOT VALID`: a row written before is asked for one at its next save); `datacenter_map_view` holds the centre and zoom the datacenter map was left at, one row per admin |
 | `…20261224000000-db-instance-node-server` | `db_instance_node` loses `host` and `port` and gains `id_server` (the server it runs on; a server with a node cannot be deleted); `db_instance_node_address` (what a node listens on, in order, each entry an optional host and port: a missing one is the server's address or the engine's port) |
+| `…20261226000000-datacenter-providers` | `datacenter_provider` (the providers of the settings: a name unique ignoring case, an optional `http(s)` website, user name and password, the password a `secret` row deleted with it); `datacenter` loses the free text `provider` and gains `id_datacenter_provider` (a provider a datacenter names cannot be deleted), filled from that text |
 
-A table that owns a secret (`db_account`, `app_database_user`) has an `AFTER DELETE` trigger that deletes its `secret` row, so a
+A table that owns a secret (`db_account`, `app_database_user`, `datacenter_provider`) has an `AFTER DELETE` trigger that deletes its `secret` row, so a
 deleted account leaves no ciphertext behind. Foreign keys that point at a parent that owns its children cascade; every other one
 restricts.
 

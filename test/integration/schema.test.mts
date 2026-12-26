@@ -2942,3 +2942,87 @@ describe('datacenter_map_view', () => {
     await accepted(sql`DELETE FROM qpanel.datacenter_map_view`, app)
   })
 })
+
+describe('datacenter_provider', () => {
+  const provider = (name: string, secretId: string | null = null): Promise<string> =>
+    id(sql`INSERT INTO qpanel.datacenter_provider (name, id_secret) VALUES (${name}, ${secretId}) RETURNING id`)
+
+  it('needs a name of its own, ignoring case, and nothing else', async () => {
+    await provider('Hetzner')
+
+    await rejected(
+      sql`INSERT INTO qpanel.datacenter_provider (name) VALUES ('HETZNER')`,
+      '23505',
+      'datacenter_provider_name_unique'
+    )
+    await rejected(sql`INSERT INTO qpanel.datacenter_provider (username) VALUES ('ada')`, '23502')
+    expect(
+      await one(sql<{ website_url: string | null }>`SELECT website_url, username, id_secret FROM qpanel.datacenter_provider`)
+    ).toEqual({ website_url: null, username: null, id_secret: null })
+  })
+
+  it.each(['https://provider.example', 'http://provider.example/path?q=1#top', 'HTTPS://PROVIDER.EXAMPLE'])(
+    'accepts %s as the website',
+    async (url) => {
+      await accepted(sql`INSERT INTO qpanel.datacenter_provider (name, website_url) VALUES ('Site', ${url})`)
+    }
+  )
+
+  it.each(['javascript:alert(1)', 'data:text/html,x', 'ftp://provider.example', 'provider.example', 'https://', ''])(
+    'refuses %j as the website',
+    async (url) => {
+      await rejected(
+        sql`INSERT INTO qpanel.datacenter_provider (name, website_url) VALUES ('Site', ${url})`,
+        '23514',
+        'datacenter_provider_website_url_scheme'
+      )
+    }
+  )
+
+  it('keeps its secret, which no second provider can name', async () => {
+    const secretId = await secret()
+    await provider('a', secretId)
+
+    await rejected(
+      sql`INSERT INTO qpanel.datacenter_provider (name, id_secret) VALUES ('b', ${secretId})`,
+      '23505',
+      'datacenter_provider_id_secret_unique'
+    )
+    await rejected(sql`DELETE FROM qpanel.secret WHERE id = ${secretId}`, '23001', 'id_secret')
+    await rejected(sql`UPDATE qpanel.datacenter_provider SET id_secret = uuidv7()`, '23503', 'id_secret')
+  })
+
+  it('takes its secret with it when it is deleted, and only its own', async () => {
+    const kept = await secret()
+    await provider('with', await secret())
+    await provider('without')
+
+    await accepted(sql`DELETE FROM qpanel.datacenter_provider`)
+
+    expect(await count('secret')).toBe(1)
+    expect(await count('secret', sql`id = ${kept}`)).toBe(1)
+  })
+
+  it('is named by a datacenter or not at all, and cannot go while one names it', async () => {
+    const providerId = await provider('Hetzner')
+    const datacenterId = await datacenter()
+
+    await rejected(sql`UPDATE qpanel.datacenter SET id_datacenter_provider = uuidv7()`, '23503', 'id_datacenter_provider')
+    await accepted(sql`UPDATE qpanel.datacenter SET id_datacenter_provider = ${providerId} WHERE id = ${datacenterId}`)
+    await rejected(sql`DELETE FROM qpanel.datacenter_provider`, '23001', 'id_datacenter_provider')
+
+    await accepted(sql`UPDATE qpanel.datacenter SET id_datacenter_provider = NULL`)
+    await accepted(sql`DELETE FROM qpanel.datacenter_provider`)
+  })
+
+  it('is read and written by the app role, which cannot truncate it', async () => {
+    const secretId = await secret()
+
+    await accepted(sql`INSERT INTO qpanel.datacenter_provider (name, id_secret) VALUES ('a', ${secretId})`, app)
+    await accepted(sql`UPDATE qpanel.datacenter_provider SET username = 'ada'`, app)
+    await rejected(sql`TRUNCATE qpanel.datacenter_provider`, '42501', undefined, app)
+    await accepted(sql`DELETE FROM qpanel.datacenter_provider`, app)
+
+    expect(await count('secret')).toBe(0)
+  })
+})
