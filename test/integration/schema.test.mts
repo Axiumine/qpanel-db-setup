@@ -936,7 +936,7 @@ describe('server, and where a service runs', () => {
 
   const FAMILIES = [
     ['public_ipv4', '10.0.0.1', '2001:db8::5', '10.0.0.0/8'],
-    ['public_ipv6', 'fd00::1', '10.0.0.1', '2001:db8::/64'],
+    ['public_ipv6', 'fd00::1', '10.0.0.1', undefined],
     ['private_ipv4', '10.0.0.1', 'fd00::1', '192.168.0.0/16'],
     ['private_ipv6', 'fd00::1', '192.168.0.1', 'fd00::/8']
   ] as const
@@ -946,9 +946,18 @@ describe('server, and where a service runs', () => {
     await server(await datacenter())
     const set = (addresses: string) => sql`UPDATE qpanel.server SET ${sql.ref(column)} = ${addresses}`
 
-    for (const bad of [`{${address},${other}}`, `{${network}}`, `{${address},NULL}`, `{{${address}},{${address}}}`])
+    const networks = network === undefined ? [] : [`{${network}}`]
+    for (const bad of [`{${address},${other}}`, ...networks, `{${address},NULL}`, `{{${address}},{${address}}}`])
       await rejected(set(bad), '23514', `server_${column}`)
     await rejected(set('{db1.example.test}'), '22P02')
+  })
+
+  it('takes a prefix length in public_ipv6, written back in canonical form and left off a single host', async () => {
+    await server(await datacenter())
+    await accepted(sql`UPDATE qpanel.server SET public_ipv6 = '{2001:0DB8:C015:3025::/64,2001:db8::1/64,2001:db8::2/128}'`)
+
+    expect(await one(addressLists)).toMatchObject({ public_ipv6: '{2001:db8:c015:3025::/64,2001:db8::1/64,2001:db8::2}' })
+    await rejected(sql`UPDATE qpanel.server SET public_ipv6 = '{10.0.0.0/8}'`, '23514', 'server_public_ipv6')
   })
 
   it('takes either family in the floating list, but no network, NULL, second dimension or other text, and 32 at most', async () => {

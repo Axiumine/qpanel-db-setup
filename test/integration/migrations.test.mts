@@ -465,6 +465,28 @@ describe('the migrations, one at a time, against a real PostgreSQL', () => {
     await succeeds(migrator.migrateToLatest())
   })
 
+  it('server-public-ipv6-prefix takes a prefix going up, and goes back only while no server holds one', async () => {
+    const before = '20261226200000-create-page-note'
+    await succeeds(migrator.migrateTo(before))
+    await sql`
+      WITH center AS (INSERT INTO qpanel.datacenter (name, region) VALUES ('prefixes', 'rack 1') RETURNING id)
+      INSERT INTO qpanel.server (id_datacenter, name) SELECT id, 'web1' FROM center
+    `.execute(db)
+    const set = (addresses: string) => sql`UPDATE qpanel.server SET public_ipv6 = ${addresses}`.execute(db)
+    await expect(set('{2001:db8::/64}')).rejects.toMatchObject({ code: '23514', constraint: 'server_public_ipv6' })
+
+    await succeeds(migrator.migrateTo('20261226210000-server-public-ipv6-prefix'))
+    await set('{2001:db8::/64}')
+    expect((await migrator.migrateDown()).error).toMatchObject({ code: '23514' })
+
+    await set('{2001:db8::1}')
+    await succeeds(migrator.migrateDown())
+    await expect(set('{2001:db8::/64}')).rejects.toMatchObject({ code: '23514', constraint: 'server_public_ipv6' })
+
+    await revertAll(migrator)
+    await succeeds(migrator.migrateToLatest())
+  })
+
   it('datacenter-geo-region keeps a datacenter with no region, and asks it for one the next time it is saved', async () => {
     const before = '20261222120000-create-email-change'
     await succeeds(migrator.migrateTo(before))
