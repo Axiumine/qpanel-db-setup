@@ -1,6 +1,6 @@
 {
   "name": "@axiumine/qpanel-db-setup",
-  "version": "0.19.1",
+  "version": "0.20.0",
   "description": "qPanel PostgreSQL migrations and the runner that applies them",
   "homepage": "https://github.com/Axiumine/qpanel-db-setup#readme",
   "repository": {

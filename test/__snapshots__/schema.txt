@@ -5,6 +5,7 @@ app role on audit_event: INSERT, SELECT
 app role on client: DELETE, INSERT, SELECT, UPDATE
 app role on client_note: DELETE, INSERT, SELECT, UPDATE
 app role on datacenter: DELETE, INSERT, SELECT, UPDATE
+app role on datacenter_detail_map_view: DELETE, INSERT, SELECT, UPDATE
 app role on datacenter_map_view: DELETE, INSERT, SELECT, UPDATE
 app role on datacenter_provider: DELETE, INSERT, SELECT, UPDATE
 app role on db_account: DELETE, INSERT, SELECT, UPDATE
@@ -103,6 +104,12 @@ column datacenter.name: text, not null
 column datacenter.notes: text, null
 column datacenter.region: text, null
 column datacenter.updated_at: timestamp with time zone, not null, default now()
+column datacenter_detail_map_view.created_at: timestamp with time zone, not null, default now()
+column datacenter_detail_map_view.id_datacenter: uuid, not null
+column datacenter_detail_map_view.latitude: double precision, not null
+column datacenter_detail_map_view.longitude: double precision, not null
+column datacenter_detail_map_view.updated_at: timestamp with time zone, not null, default now()
+column datacenter_detail_map_view.zoom: smallint, not null
 column datacenter_map_view.created_at: timestamp with time zone, not null, default now()
 column datacenter_map_view.id_admin: smallint, not null, default 1
 column datacenter_map_view.latitude: double precision, not null
@@ -356,6 +363,11 @@ constraint datacenter.datacenter_name_unique: UNIQUE (name)
 constraint datacenter.datacenter_pkey: PRIMARY KEY (id)
 constraint datacenter.datacenter_region_required: CHECK (((region IS NOT NULL) OR (geo_region IS NOT NULL))) NOT VALID
 constraint datacenter.id_datacenter_provider: FOREIGN KEY (id_datacenter_provider) REFERENCES datacenter_provider(id) ON DELETE RESTRICT
+constraint datacenter_detail_map_view.datacenter_detail_map_view_latitude_range: CHECK (((latitude >= ('-90'::integer)::double precision) AND (latitude <= (90)::double precision)))
+constraint datacenter_detail_map_view.datacenter_detail_map_view_longitude_range: CHECK (((longitude >= ('-180'::integer)::double precision) AND (longitude <= (180)::double precision)))
+constraint datacenter_detail_map_view.datacenter_detail_map_view_pkey: PRIMARY KEY (id_datacenter)
+constraint datacenter_detail_map_view.datacenter_detail_map_view_zoom_range: CHECK (((zoom >= 0) AND (zoom <= 19)))
+constraint datacenter_detail_map_view.id_datacenter: FOREIGN KEY (id_datacenter) REFERENCES datacenter(id) ON DELETE CASCADE
 constraint datacenter_map_view.datacenter_map_view_latitude_range: CHECK (((latitude >= ('-90'::integer)::double precision) AND (latitude <= (90)::double precision)))
 constraint datacenter_map_view.datacenter_map_view_longitude_range: CHECK (((longitude >= ('-180'::integer)::double precision) AND (longitude <= (180)::double precision)))
 constraint datacenter_map_view.datacenter_map_view_pkey: PRIMARY KEY (id_admin)
@@ -535,6 +547,7 @@ function delete_owned_secret: CREATE OR REPLACE FUNCTION qpanel.delete_owned_sec
 function delete_ssh_identity_secrets: CREATE OR REPLACE FUNCTION qpanel.delete_ssh_identity_secrets() RETURNS trigger LANGUAGE plpgsql AS $function$ BEGIN DELETE FROM qpanel.secret WHERE id IN (OLD.id_private_key_secret, OLD.id_passphrase_secret, OLD.id_pin_secret); RETURN NULL; END $function$ 
 function delete_ssh_key_secrets: CREATE OR REPLACE FUNCTION qpanel.delete_ssh_key_secrets() RETURNS trigger LANGUAGE plpgsql AS $function$ BEGIN DELETE FROM qpanel.secret WHERE id IN (OLD.id_private_key_secret, OLD.id_passphrase_secret, OLD.id_pin_secret); RETURN NULL; END $function$ 
 function delete_ssh_login_secrets: CREATE OR REPLACE FUNCTION qpanel.delete_ssh_login_secrets() RETURNS trigger LANGUAGE plpgsql AS $function$ BEGIN DELETE FROM qpanel.secret WHERE id IN (OLD.id_password_secret, OLD.id_otp_secret); RETURN NULL; END $function$ 
+function forget_datacenter_detail_map_view: CREATE OR REPLACE FUNCTION qpanel.forget_datacenter_detail_map_view() RETURNS trigger LANGUAGE plpgsql AS $function$ BEGIN DELETE FROM qpanel.datacenter_detail_map_view WHERE id_datacenter = OLD.id; RETURN NULL; END $function$ 
 function set_updated_at: CREATE OR REPLACE FUNCTION qpanel.set_updated_at() RETURNS trigger LANGUAGE plpgsql AS $function$ BEGIN NEW.updated_at := now(); RETURN NEW; END $function$ 
 index admin_email_unique: CREATE UNIQUE INDEX admin_email_unique ON qpanel.admin USING btree (email)
 index admin_pkey: CREATE UNIQUE INDEX admin_pkey ON qpanel.admin USING btree (id)
@@ -547,6 +560,7 @@ index audit_event_pkey: CREATE UNIQUE INDEX audit_event_pkey ON qpanel.audit_eve
 index client_note_id_client_created_at_idx: CREATE INDEX client_note_id_client_created_at_idx ON qpanel.client_note USING btree (id_client, created_at DESC)
 index client_note_pkey: CREATE UNIQUE INDEX client_note_pkey ON qpanel.client_note USING btree (id)
 index client_pkey: CREATE UNIQUE INDEX client_pkey ON qpanel.client USING btree (id)
+index datacenter_detail_map_view_pkey: CREATE UNIQUE INDEX datacenter_detail_map_view_pkey ON qpanel.datacenter_detail_map_view USING btree (id_datacenter)
 index datacenter_id_datacenter_provider_idx: CREATE INDEX datacenter_id_datacenter_provider_idx ON qpanel.datacenter USING btree (id_datacenter_provider)
 index datacenter_map_view_pkey: CREATE UNIQUE INDEX datacenter_map_view_pkey ON qpanel.datacenter_map_view USING btree (id_admin)
 index datacenter_name_unique: CREATE UNIQUE INDEX datacenter_name_unique ON qpanel.datacenter USING btree (name)
@@ -627,7 +641,9 @@ trigger app_database_user.app_database_user_delete_secret: CREATE TRIGGER app_da
 trigger app_database_user.app_database_user_set_updated_at: CREATE TRIGGER app_database_user_set_updated_at BEFORE UPDATE ON qpanel.app_database_user FOR EACH ROW EXECUTE FUNCTION set_updated_at()
 trigger client.client_set_updated_at: CREATE TRIGGER client_set_updated_at BEFORE UPDATE ON qpanel.client FOR EACH ROW EXECUTE FUNCTION set_updated_at()
 trigger client_note.client_note_set_updated_at: CREATE TRIGGER client_note_set_updated_at BEFORE UPDATE ON qpanel.client_note FOR EACH ROW EXECUTE FUNCTION set_updated_at()
+trigger datacenter.datacenter_forget_detail_map_view: CREATE TRIGGER datacenter_forget_detail_map_view AFTER UPDATE OF latitude, longitude ON qpanel.datacenter FOR EACH ROW WHEN (((old.latitude IS DISTINCT FROM new.latitude) OR (old.longitude IS DISTINCT FROM new.longitude))) EXECUTE FUNCTION forget_datacenter_detail_map_view()
 trigger datacenter.datacenter_set_updated_at: CREATE TRIGGER datacenter_set_updated_at BEFORE UPDATE ON qpanel.datacenter FOR EACH ROW EXECUTE FUNCTION set_updated_at()
+trigger datacenter_detail_map_view.datacenter_detail_map_view_set_updated_at: CREATE TRIGGER datacenter_detail_map_view_set_updated_at BEFORE UPDATE ON qpanel.datacenter_detail_map_view FOR EACH ROW EXECUTE FUNCTION set_updated_at()
 trigger datacenter_map_view.datacenter_map_view_set_updated_at: CREATE TRIGGER datacenter_map_view_set_updated_at BEFORE UPDATE ON qpanel.datacenter_map_view FOR EACH ROW EXECUTE FUNCTION set_updated_at()
 trigger datacenter_provider.datacenter_provider_delete_secret: CREATE TRIGGER datacenter_provider_delete_secret AFTER DELETE ON qpanel.datacenter_provider FOR EACH ROW WHEN ((old.id_secret IS NOT NULL)) EXECUTE FUNCTION delete_owned_secret()
 trigger datacenter_provider.datacenter_provider_set_updated_at: CREATE TRIGGER datacenter_provider_set_updated_at BEFORE UPDATE ON qpanel.datacenter_provider FOR EACH ROW EXECUTE FUNCTION set_updated_at()

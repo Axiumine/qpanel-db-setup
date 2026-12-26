@@ -163,6 +163,7 @@ second kept by a `BEFORE UPDATE` trigger. The tables follow the workspace's
 | `…20261224000000-db-instance-node-server` | `db_instance_node` loses `host` and `port` and gains `id_server` (the server it runs on; a server with a node cannot be deleted); `db_instance_node_address` (what a node listens on, in order, each entry an optional host and port: a missing one is the server's address or the engine's port) |
 | `…20261226000000-datacenter-providers` | `datacenter_provider` (the providers of the settings: a name unique ignoring case, an optional `http(s)` website, user name and password, the password a `secret` row deleted with it); `datacenter` loses the free text `provider` and gains `id_datacenter_provider` (a provider a datacenter names cannot be deleted), filled from that text |
 | `…20261226120000-datacenter-provider-logo-color` | `datacenter_provider` gains an optional logo (`logo_mime`, `logo_bytes`, the rules of a registrar's icon) and an optional `color` (`#rrggbb`, lower case) for its datacenters on the map |
+| `…20261226180000-datacenter-detail-map-view` | `datacenter_detail_map_view` holds the centre and zoom the map of one datacenter was left at, one row per datacenter, gone with it and dropped when its coordinates change |
 
 A table that owns a secret (`db_account`, `app_database_user`, `datacenter_provider`) has an `AFTER DELETE` trigger that deletes its `secret` row, so a
 deleted account leaves no ciphertext behind. Foreign keys that point at a parent that owns its children cascade; every other one
