@@ -3029,7 +3029,7 @@ describe('datacenter_provider', () => {
 
 describe('the logo and the colour of a datacenter provider', () => {
   const insert = (column: string, value: unknown): RawBuilder<unknown> =>
-    sql`INSERT INTO qpanel.datacenter_provider (name, ${sql.ref(column)}) VALUES (${column}, ${value})`
+    sql`INSERT INTO qpanel.datacenter_provider (name, ${sql.ref(column)}) VALUES ('a', ${value})`
 
   it.each(['image/png', 'image/jpeg', 'image/webp'])('takes a %s logo of 128 KB', async (mime) => {
     await accepted(
