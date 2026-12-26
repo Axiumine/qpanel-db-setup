@@ -384,9 +384,9 @@ coverage on a pull request and on `main`, and proves `sql/bootstrap.sql` and `re
 and a Redis cluster. A `v*` tag adds the mutation score of 100 and Qodana (parent ADR-057); there is no local Qodana gate.
 A Dependabot pull request runs its jobs on the CI runners outside the LAN (label `dependabot-ci`).
 
-A documentation-only change (a root `*.md` or a `docs/**/*.md`, added or edited) skips the slow gates: `pre-push` runs lint
-alone, CI semgrep, trivy and lint (workspace ADR-032, `.githooks/docs-only.sh`). Anything else runs every gate of its stage. ⚠️ Do not **add** a root `README*` or
-`LICENSE*` file as a documentation-only change: npm packs it, and the package test fails at the next code change.
+A change that only adds or edits Markdown runs no gate and no CodeQL analysis in CI, and lint alone in `pre-push` (workspace
+ADR-085, `.githooks/docs-only.sh`). A `*.md` under `src/`, `test/`, `migrations/`, `sql/` or `redis/`, a new root `README*` or
+`LICENSE*`, and anything in doubt runs every gate.
 
 ## Security
 
