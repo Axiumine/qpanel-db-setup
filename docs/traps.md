@@ -109,7 +109,7 @@ repo layout. `create` refuses to run from a copy under `node_modules`.
 
 ## Layout
 
-`src/` the runner (`bin.mts` is wiring only and is exempt from coverage in `coverage-exempt.txt`), `migrations/` one file per
+`src/` the runner (`bin.mts` is wiring only; no file is exempt from coverage), `migrations/` one file per
 step named `YYYYMMDDHHMMSS-kebab-name.mts` with `up` and `down`, `test/unit` (no database), `test/integration` (`qpanel_test`),
 `test/fixtures` (migration folders for the provider's unit tests), `sql/` and `redis/` (setup scripts, proven in CI),
 `semgrep/` (our rules, plus the vendored registry packs refreshed by `semgrep/vendor/refresh.sh`).
