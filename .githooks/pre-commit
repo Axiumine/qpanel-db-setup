@@ -339,8 +339,8 @@ fi
 # Only what this commit touches, so the hook stays light. pre-push and CI (gates.yml) run `yarn lint:check` over the
 # whole tree, so a change of configuration that turns another file red is still caught.
 #
-# The types run in pre-push. Semgrep, trivy and the tests with 100% coverage run in CI on every pull request and on main;
-# mutation testing and Qodana run in CI on a `v*` tag only.
+# The types run in pre-push. Semgrep, trivy and the tests with 100% coverage run in CI on every pull request, not again on main
+# or on a tag (ADR-096); mutation testing and Qodana run in CI on a `v*` tag only.
 #
 # Bypass: `git commit --no-verify` (whole hook).
 # ---------------------------------------------------------------------------
@@ -475,8 +475,8 @@ else
 	echo 'pre-commit: lint gate not active — package.json declares no lint:check script.'
 fi
 
-# Soft hooks (owner, 2026-12-22): no test runs here. The tests with 100% coverage run in CI on every pull request and on main;
-# mutation testing (100) and Qodana run in CI on a `v*` tag only.
+# Soft hooks (owner, 2026-12-22): no test runs here. The tests with 100% coverage run in CI on every pull request, not again on main
+# or on a tag (ADR-096); mutation testing (100) and Qodana run in CI on a `v*` tag only.
 # The type check runs in pre-push.
 echo 'pre-commit: secret guard and lint clean.'
 exit 0

@@ -70,6 +70,10 @@ secrets cannot be opened. A lock already there is never removed by the code.
 
 ## Releases and the tarball
 
+⚠️ **The release runs no test (parent ADR-096).** Tag the commit a pull request left on `main`: the gates fail unless the tagged
+tree is the head of a merged pull request whose `gates` check passed, with a coverage report a pull request run kept for it,
+and GitHub keeps that report for 90 days. A tag that fails this check is burnt: fix through a pull request, bump the version.
+
 ⚠️ **A published release is the only way an edit here reaches a service's CI.** The package is what the services install, so a migration,
 `sql/bootstrap.sql` or a runner change reaches them by being released: bump `version`, changelog, merge, push `main`, then push the
 tag `v<version>`: `.github/workflows/release.yml` publishes it with npm trusted publishing (parent ADR-027; as qpanel-common, never

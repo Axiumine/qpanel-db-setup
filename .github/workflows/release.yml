@@ -1,8 +1,8 @@
-# A release of this package (ADR-027 and ADR-052 of the parent workspace): a pushed tag `v<version>` runs every gate on the
-# owner's self-hosted runners, builds the tarball on a fresh GitHub-hosted VM and publishes it to npmjs.org with npm trusted
-# publishing (OIDC). There is no npm token and no one-time code, and `build` and `publish` hold no secret: the publish job is
-# authenticated by the identity of this workflow, which the owner registers once on npmjs.org as the package's trusted
-# publisher (this repository, this file name, the environment `npm-publish`).
+# A release of this package (ADR-027 and ADR-052 of the parent workspace): a pushed tag `v<version>` runs the gates on the
+# owner's self-hosted runners (the tests ran on the pull request: parent ADR-096), builds the tarball on a fresh GitHub-hosted
+# VM and publishes it to npmjs.org with npm trusted publishing (OIDC). There is no npm token and no one-time code, and `build`
+# and `publish` hold no secret: the publish job is authenticated by the identity of this workflow, which the owner registers
+# once on npmjs.org as the package's trusted publisher (this repository, this file name, the environment `npm-publish`).
 #
 # ⚠️ Renaming this file breaks publishing until the trusted publisher on npmjs.org names the new one.
 #
@@ -37,12 +37,15 @@ jobs:
     secrets:
       INFISICAL_URL: ${{ secrets.INFISICAL_URL }}
       INFISICAL_CA_CERTS: ${{ secrets.INFISICAL_CA_CERTS }}
-    # What gates.yml asks for: `actions: read` serves its documentation-only decision, which a tag never takes, and a
-    # called workflow that asks for more than its caller job grants fails the whole run. `id-token: write` is for its `qodana` job
-    # alone (parent ADR-057): the other jobs of gates.yml ask for none, and `build` and `publish` below are not touched by it.
+    # What gates.yml asks for: a called workflow that asks for more than its caller job grants fails the whole run.
+    # `actions: read` and `pull-requests: read` serve the guard of the tag (parent ADR-096), which stops this call, and so
+    # `build` and `publish`, unless the tagged tree was tested on a pull request. No test runs here. `id-token: write` is for
+    # its `qodana` job alone (parent ADR-057): the other jobs of gates.yml ask for none, and `build` and `publish` below are
+    # not touched by it.
     permissions:
       contents: read
       actions: read
+      pull-requests: read
       id-token: write
 
   build:
