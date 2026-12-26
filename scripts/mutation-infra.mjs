@@ -38,6 +38,10 @@ const INFRASTRUCTURE = [
   { kind: 'an infrastructure SQLSTATE', says: /.*?SQLSTATE\W{0,3}(?:53300|55P03|57014|57P0[123])/ }
 ].map(({ kind, says }) => ({ kind, says: new RegExp(says.source, 'i') }))
 
+// What `pg` says when it was given no address: it tries its default, localhost:5432. No test server answers there (CI publishes its
+// PostgreSQL on a random port), so a mutant that takes the connection string away says this, and the tests did catch it.
+const NO_ADDRESS = /connect ECONNREFUSED (?:127\.0\.0\.1|::1):5432\b/g
+
 // Where an assertion puts an error it did not expect: `… but got '<message>'`, `promise rejected "error: <message>…"`,
 // `expected error: <message> … to match object`.
 const UNEXPECTED_ERROR = /(?:but got |promise rejected )["']|^expected (?=\[?\w*error: )\[?/gi
@@ -64,7 +68,8 @@ export function inspectReport(report) {
   const mutants = Object.entries(report.files).flatMap(([file, entry]) => entry.mutants.map((mutant) => ({ file, ...mutant })))
   const detected = mutants.filter((mutant) => Object.hasOwn(DIED_OF, mutant.status))
   const failures = detected.flatMap(({ file, mutatorName, status, statusReason = '', location: { start } }) => {
-    const cause = INFRASTRUCTURE.find(({ says }) => DIED_OF[status](says, statusReason))
+    const reason = statusReason.replaceAll(NO_ADDRESS, '')
+    const cause = INFRASTRUCTURE.find(({ says }) => DIED_OF[status](says, reason))
 
     return cause === undefined
       ? []
