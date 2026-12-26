@@ -5,14 +5,14 @@ __metadata:
   version: 10
   cacheKey: 10c0
 
-"@axiumine/qpanel-common@npm:^0.18.1":
-  version: 0.18.1
-  resolution: "@axiumine/qpanel-common@npm:0.18.1"
+"@axiumine/qpanel-common@npm:^0.24.0":
+  version: 0.24.0
+  resolution: "@axiumine/qpanel-common@npm:0.24.0"
   dependencies:
     "@types/pg": "npm:^8.23.1"
     kysely: "npm:^0.29.9"
     pg: "npm:^8.23.1"
-  checksum: 10c0/1ddb32bcb78277b20b7f43310a7e5e93651c810ba62b96ffbbdc6e93b1b08c161a6d5e892aef00eec8a66dc01054ccd9ac3b0fd9f2ec08c55fa1f3cd0441de58
+  checksum: 10c0/034dc44d092fdeaca59a61ddb066d66561952a01c9b2db73ae082b03fb406bc843edc02bfdd4a4da44c3bcfa1eaef3474ff44fed3a12c42ca3327dc18b9b1221
   languageName: node
   linkType: hard
 
@@ -20,7 +20,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@axiumine/qpanel-db-setup@workspace:."
   dependencies:
-    "@axiumine/qpanel-common": "npm:^0.18.1"
+    "@axiumine/qpanel-common": "npm:^0.24.0"
     "@eslint/js": "npm:^10.0.1"
     "@node-rs/bcrypt": "npm:^2.0.0"
     "@stryker-mutator/core": "npm:^10.1.1"
