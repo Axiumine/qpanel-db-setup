@@ -487,6 +487,33 @@ describe('the migrations, one at a time, against a real PostgreSQL', () => {
     await succeeds(migrator.migrateToLatest())
   })
 
+  it('server-raid-groups keeps every disk going back, numbered again with those in no group first', async () => {
+    await succeeds(migrator.migrateTo('20261227000000-server-raid-groups'))
+    await sql`
+      WITH center AS (INSERT INTO qpanel.datacenter (name, region) VALUES ('raid', 'rack 1') RETURNING id),
+        machine AS (INSERT INTO qpanel.server (id_datacenter, name) SELECT id, 'web1' FROM center RETURNING id),
+        mirror AS (
+          INSERT INTO qpanel.server_raid_group (id_server, position, kind, level)
+          SELECT id, 0, 'software', 'raid1' FROM machine RETURNING id, id_server
+        ),
+        mirrored AS (
+          INSERT INTO qpanel.server_disk (id_server, id_raid_group, position, size_gb, technology)
+          SELECT mirror.id_server, mirror.id, n, 10 + n, 'nvme' FROM mirror, generate_series(0, 1) AS n
+        )
+      INSERT INTO qpanel.server_disk (id_server, position, size_gb, technology) SELECT id, 0, 99, 'hdd' FROM machine
+    `.execute(db)
+
+    await succeeds(migrator.migrateTo('20261226235900-server-gpus'))
+    expect((await sql`SELECT position, size_gb FROM qpanel.server_disk ORDER BY position`.execute(db)).rows).toEqual([
+      { position: 0, size_gb: 99 },
+      { position: 1, size_gb: 10 },
+      { position: 2, size_gb: 11 }
+    ])
+
+    await revertAll(migrator)
+    await succeeds(migrator.migrateToLatest())
+  })
+
   it('datacenter-geo-region keeps a datacenter with no region, and asks it for one the next time it is saved', async () => {
     const before = '20261222120000-create-email-change'
     await succeeds(migrator.migrateTo(before))
