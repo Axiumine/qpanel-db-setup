@@ -2870,6 +2870,57 @@ describe('server_disk', () => {
   })
 })
 
+describe('gpu and server_gpu', () => {
+  let serverId: string
+  let gpuId: string
+
+  const gpu = (name: string): Promise<string> => id(sql`INSERT INTO qpanel.gpu (name) VALUES (${name}) RETURNING id`)
+
+  beforeEach(async () => {
+    serverId = await server(await datacenter())
+    gpuId = await gpu('NVIDIA RTX 4090')
+  })
+
+  const fitted = (position: number, quantity: number, of: string = gpuId, on: string = serverId): RawBuilder<unknown> => sql`
+    INSERT INTO qpanel.server_gpu (id_server, id_gpu, position, quantity) VALUES (${on}, ${of}, ${position}, ${quantity})
+  `
+
+  it('names each model once, ignoring case', async () => {
+    await rejected(sql`INSERT INTO qpanel.gpu (name) VALUES ('nvidia rtx 4090')`, '23505', 'gpu_name_unique')
+    await rejected(sql`INSERT INTO qpanel.gpu (id) VALUES (uuidv7())`, '23502')
+  })
+
+  it('takes several models of a server, each with how many of it', async () => {
+    await accepted(fitted(0, 1), app)
+    await accepted(fitted(1, 8, await gpu('NVIDIA A100')), app)
+
+    expect(await count('server_gpu')).toBe(2)
+  })
+
+  it('refuses a model twice, none of a model, a position taken or negative, no server and no model', async () => {
+    const other = await gpu('NVIDIA A100')
+    const nothing = '01900000-0000-7000-8000-000000000000'
+    await accepted(fitted(0, 2))
+
+    await rejected(fitted(1, 1), '23505', 'server_gpu_id_server_id_gpu_unique')
+    await rejected(fitted(1, 0, other), '23514', 'server_gpu_quantity_positive')
+    await rejected(fitted(0, 1, other), '23505', 'server_gpu_id_server_position_unique')
+    await rejected(fitted(-1, 1, other), '23514', 'server_gpu_position_not_negative')
+    await rejected(fitted(1, 1, other, nothing), '23503', 'id_server')
+    await rejected(fitted(1, 1, nothing), '23503', 'id_gpu')
+  })
+
+  it('keeps a model a server has, and goes with its server', async () => {
+    await accepted(fitted(0, 2))
+
+    await rejected(sql`DELETE FROM qpanel.gpu`, '23001', 'id_gpu')
+
+    await accepted(sql`DELETE FROM qpanel.server`)
+    expect(await count('server_gpu')).toBe(0)
+    await accepted(sql`DELETE FROM qpanel.gpu`, app)
+  })
+})
+
 describe('the GEO Region of a datacenter', () => {
   const insert = (values: {
     name: string

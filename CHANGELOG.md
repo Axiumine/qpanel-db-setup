@@ -10,6 +10,13 @@ A new migration is a change to every service that installs the package: it reach
 
 ## [Unreleased]
 
+## [0.25.0] - 2026-12-26
+
+### Added
+
+- Migration `20261226235900-server-gpus`: the table `gpu`, the GPU models by name, and `server_gpu`, the models a server has
+  and how many of each.
+
 ## [0.24.0] - 2026-12-26
 
 ### Added
