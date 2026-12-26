@@ -2943,6 +2943,86 @@ describe('datacenter_map_view', () => {
   })
 })
 
+describe('datacenter_detail_map_view', () => {
+  const save = (idDatacenter: string, latitude = 1, longitude = 2, zoom = 3): RawBuilder<unknown> =>
+    sql`INSERT INTO qpanel.datacenter_detail_map_view (id_datacenter, latitude, longitude, zoom)
+      VALUES (${idDatacenter}, ${latitude}, ${longitude}, ${zoom})`
+  const placed = (name = 'Hetzner FSN1'): Promise<string> =>
+    id(sql`
+      INSERT INTO qpanel.datacenter (name, geo_region, latitude, longitude)
+      VALUES (${name}, 'Falkenstein, Germany', 50.5, 12.4) RETURNING id
+    `)
+  const views = (): Promise<number> => count('datacenter_detail_map_view')
+
+  it('holds one row per datacenter, stamped, and goes with its datacenter', async () => {
+    const first = await placed()
+    await accepted(save(first))
+    await accepted(save(await placed('Aruba IT1')))
+
+    expect(
+      await one(sql<{ stamped: boolean }>`
+        SELECT bool_and(created_at <= now() AND updated_at <= now()) AS stamped FROM qpanel.datacenter_detail_map_view
+      `)
+    ).toEqual({ stamped: true })
+    await rejected(save(first), '23505', 'datacenter_detail_map_view_pkey')
+
+    await accepted(sql`DELETE FROM qpanel.datacenter WHERE id = ${first}`)
+    expect(await views()).toBe(1)
+  })
+
+  it('belongs to a datacenter that exists', async () => {
+    await rejected(save('00000000-0000-7000-8000-000000000000'), '23503', 'id_datacenter')
+  })
+
+  it.each([
+    [90.001, 0, 1, 'datacenter_detail_map_view_latitude_range'],
+    [-90.001, 0, 1, 'datacenter_detail_map_view_latitude_range'],
+    [0, 180.001, 1, 'datacenter_detail_map_view_longitude_range'],
+    [0, -180.001, 1, 'datacenter_detail_map_view_longitude_range'],
+    [0, 0, -1, 'datacenter_detail_map_view_zoom_range'],
+    [0, 0, 20, 'datacenter_detail_map_view_zoom_range']
+  ])('refuses a view off the map: %s, %s at zoom %s', async (latitude, longitude, zoom, constraint) => {
+    await rejected(save(await placed(), latitude, longitude, zoom), '23514', constraint)
+  })
+
+  it('takes the ends of the map', async () => {
+    await accepted(save(await placed(), -90, -180, 0))
+    await accepted(sql`UPDATE qpanel.datacenter_detail_map_view SET latitude = 90, longitude = 180, zoom = 19`)
+  })
+
+  it.each([
+    ['its latitude changes', sql`latitude = 51`, 0],
+    ['its longitude changes', sql`longitude = 13`, 0],
+    ['its place is taken away', sql`geo_region = NULL, latitude = NULL, longitude = NULL, region = 'rack 1'`, 0],
+    ['the same place is saved again', sql`latitude = 50.5, longitude = 12.4`, 1],
+    ['another field changes', sql`notes = 'moved racks'`, 1]
+  ])('is forgotten with the place it was of, when %s', async (_case, change, left) => {
+    const idDatacenter = await placed()
+    await accepted(save(idDatacenter))
+
+    await accepted(sql`UPDATE qpanel.datacenter SET ${change} WHERE id = ${idDatacenter}`, app)
+
+    expect(await views()).toBe(left)
+  })
+
+  it('keeps the view of every other datacenter', async () => {
+    const moved = await placed()
+    await accepted(save(moved))
+    await accepted(save(await placed('Aruba IT1')))
+
+    await accepted(sql`UPDATE qpanel.datacenter SET latitude = 0 WHERE id = ${moved}`)
+
+    expect(await views()).toBe(1)
+  })
+
+  it('is read and written by the app role, which cannot truncate it', async () => {
+    await accepted(save(await placed()), app)
+    await accepted(sql`UPDATE qpanel.datacenter_detail_map_view SET zoom = 4`, app)
+    await rejected(sql`TRUNCATE qpanel.datacenter_detail_map_view`, '42501', undefined, app)
+    await accepted(sql`DELETE FROM qpanel.datacenter_detail_map_view`, app)
+  })
+})
+
 describe('datacenter_provider', () => {
   const provider = (name: string, secretId: string | null = null): Promise<string> =>
     id(sql`INSERT INTO qpanel.datacenter_provider (name, id_secret) VALUES (${name}, ${secretId}) RETURNING id`)

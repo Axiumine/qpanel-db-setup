@@ -10,6 +10,13 @@ A new migration is a change to every service that installs the package: it reach
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-26
+
+### Added
+
+- Migration `20261226180000-datacenter-detail-map-view`: the table `datacenter_detail_map_view`, the centre and zoom level the
+  map of one datacenter was left at. A trigger drops the row when the datacenter's coordinates change.
+
 ## [0.19.1] - 2026-12-26
 
 ### Changed
