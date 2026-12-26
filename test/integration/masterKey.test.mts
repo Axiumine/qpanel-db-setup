@@ -649,11 +649,12 @@ describe('the role of the master-key commands', () => {
 })
 
 describe('what a master-key command leaves behind', () => {
-  /** How many sessions the app role has open, this test's own included. Closed connections leave the count a moment later. */
+  /** How many sessions the app role has open on this database, this test's own included. Closed connections leave the count a moment later. */
   async function sessions(): Promise<number> {
-    const { rows } = await sql<{
-      n: number
-    }>`SELECT count(*)::int AS n FROM pg_stat_activity WHERE usename = current_user`.execute(app)
+    const { rows } = await sql<{ n: number }>`
+      SELECT count(*)::int AS n FROM pg_stat_activity
+      WHERE usename = current_user AND datname = current_database()
+    `.execute(app)
     return rows[0]?.n ?? -1
   }
 

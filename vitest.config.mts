@@ -35,14 +35,14 @@ export default defineConfig({
        * force-lists every file at 0% until it has a test. (`coverage.all` is gone since vitest 4.)
        * scripts/coverage-audit.mjs, which runs after vitest in `yarn test:cov`, proves the list is complete.
        */
-      include: ['src/**/*.mts', 'migrations/**/*.mts'],
+      include: ['src/**/*.mts', 'migrations/**/*.mts', 'scripts/mutation-infra.mjs', 'scripts/mutation-infra-check.mjs'],
       /*
        * src/bin.mts is the process wiring: it reads this repo's env file, calls main() and sets the exit
        * code. Everything it decides lives in src/cli.mts, which IS covered. Named file by file, never as a
        * glob, so the next file added under src/ cannot be exempted by accident. coverage-exempt.txt names it
        * too, and the audit fails when the two lists disagree.
        */
-      exclude: ['src/bin.mts'],
+      exclude: ['src/bin.mts', 'scripts/mutation-infra-check.mjs'],
       reporter: ['text', 'text-summary', 'html', 'lcov'],
       thresholds: { 100: true }
     }

@@ -681,6 +681,26 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
+      # One database for every Stryker worker, copies of the bootstrapped qpanel_test (docs/traps.md#running-the-tests). Two more
+      # than the workers: a worker Stryker replaces may not have let go of its database yet. A copy takes the schema and the
+      # default privileges, not the privileges on the database, which are set here as sql/bootstrap.sql sets them. The migrator's
+      # limit of 5 connections is raised in this throwaway server only.
+      - name: A database for every Stryker worker
+        if: startsWith(github.ref, 'refs/tags/v') && steps.docs.outputs.docs_only != 'true' && steps.scripts.outputs.mutation == 'true'
+        env:
+          PG_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          set -euo pipefail
+          QPANEL_TEST_WORKERS=4
+          pg() { docker exec -i "$PG_CONTAINER" psql -U postgres -XqAt -v ON_ERROR_STOP=1 "$@"; }
+          for n in $(seq 1 $((QPANEL_TEST_WORKERS + 2))); do
+            pg -c "CREATE DATABASE qpanel_test_w$n OWNER qpanel_test_migrator TEMPLATE qpanel_test"
+            pg -c "REVOKE ALL ON DATABASE qpanel_test_w$n FROM PUBLIC" \
+              -c "GRANT CONNECT ON DATABASE qpanel_test_w$n TO qpanel_test_app, qpanel_test_backup"
+          done
+          pg -c 'ALTER ROLE qpanel_test_migrator CONNECTION LIMIT 40'
+          echo "QPANEL_TEST_WORKERS=$QPANEL_TEST_WORKERS" >> "$GITHUB_ENV"
+
       - name: Gate 6 - mutation score 100 (yarn test:mutation)
         # Mutation on a release tag only (owner, 2026-12-22).
         if: startsWith(github.ref, 'refs/tags/v') && steps.docs.outputs.docs_only != 'true' && steps.scripts.outputs.mutation == 'true'

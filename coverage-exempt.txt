@@ -15,3 +15,6 @@
 # decides lives in src/cli.mts, which IS covered and IS mutated. Covering the wiring takes a test that
 # spawns the process only to assert on its exit code. stryker.config.mjs leaves it out for the same reason.
 src/bin.mts
+
+# The same, for the mutation gate's infrastructure check: it hands its arguments to scripts/mutation-infra.mjs, which IS covered.
+scripts/mutation-infra-check.mjs
