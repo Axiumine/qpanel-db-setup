@@ -74,7 +74,7 @@ describe('inspectReport, a killed mutant', () => {
     ['not yet accepting, Italian', SERVER, 'il sistema di database non accetta ancora connessioni'],
     ['pg socket', NETWORK, 'Connection terminated unexpectedly'],
     ['pg pool wait', NETWORK, 'timeout exceeded when trying to connect'],
-    ['refused', NETWORK, 'connect ECONNREFUSED 127.0.0.1:5432'],
+    ['refused', NETWORK, 'connect ECONNREFUSED 127.0.0.1:32768'],
     ['reset', NETWORK, 'read ECONNRESET'],
     ['broken pipe', NETWORK, 'write EPIPE'],
     ['connect timeout', NETWORK, 'connect ETIMEDOUT 192.0.2.1:5432'],
@@ -134,9 +134,22 @@ describe('inspectReport, a killed mutant', () => {
 describe('inspectReport, the other outcomes', () => {
   it('finds the infrastructure anywhere in a runtime error, which names the file before the message', () => {
     const reason =
-      'An error occurred outside of a test run: test/integration/start.test.mts: connect ECONNREFUSED 127.0.0.1:5432'
+      'An error occurred outside of a test run: test/integration/start.test.mts: connect ECONNREFUSED 127.0.0.1:32768'
 
     expect(causes({ status: 'RuntimeError', statusReason: reason })).toEqual([NETWORK])
+  })
+
+  // A pool built without its connection string tries the driver's default address, where no test server listens.
+  const noAddress = 'connect ECONNREFUSED 127.0.0.1:5432\nconnect ECONNREFUSED ::1:5432'
+
+  it.each(['Killed', 'RuntimeError'])("counts a refusal at the driver's default address as the mutant's doing: %s", (status) => {
+    expect(causes({ status, statusReason: noAddress })).toEqual([])
+  })
+
+  it('still finds an infrastructure reason beside such a refusal', () => {
+    const reason = `${noAddress}\nsorry, too many clients already`
+
+    expect(causes({ status: 'RuntimeError', statusReason: reason })).toEqual([CONNECTIONS])
   })
 
   it('leaves a runtime error of the code alone', () => {
