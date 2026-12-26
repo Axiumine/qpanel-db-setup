@@ -164,6 +164,7 @@ second kept by a `BEFORE UPDATE` trigger. The tables follow the workspace's
 | `…20261226000000-datacenter-providers` | `datacenter_provider` (the providers of the settings: a name unique ignoring case, an optional `http(s)` website, user name and password, the password a `secret` row deleted with it); `datacenter` loses the free text `provider` and gains `id_datacenter_provider` (a provider a datacenter names cannot be deleted), filled from that text |
 | `…20261226120000-datacenter-provider-logo-color` | `datacenter_provider` gains an optional logo (`logo_mime`, `logo_bytes`, the rules of a registrar's icon) and an optional `color` (`#rrggbb`, lower case) for its datacenters on the map |
 | `…20261226180000-datacenter-detail-map-view` | `datacenter_detail_map_view` holds the centre and zoom the map of one datacenter was left at, one row per datacenter, gone with it and dropped when its coordinates change |
+| `…20261226200000-create-page-note` | `page_note` holds the note of one page of the panel, keyed by the page's path (starting with `/`), its body never empty |
 
 A table that owns a secret (`db_account`, `app_database_user`, `datacenter_provider`) has an `AFTER DELETE` trigger that deletes its `secret` row, so a
 deleted account leaves no ciphertext behind. Foreign keys that point at a parent that owns its children cascade; every other one

@@ -10,6 +10,12 @@ A new migration is a change to every service that installs the package: it reach
 
 ## [Unreleased]
 
+## [0.21.0] - 2026-12-26
+
+### Added
+
+- Migration `20261226200000-create-page-note`: the table `page_note`, one note per page of the panel, named by the page's path.
+
 ## [0.20.0] - 2026-12-26
 
 ### Added

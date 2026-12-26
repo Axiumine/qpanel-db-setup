@@ -18,6 +18,7 @@ app role on email_change: DELETE, INSERT, SELECT, UPDATE
 app role on iso_image: DELETE, INSERT, SELECT, UPDATE
 app role on kysely_migration: none
 app role on kysely_migration_lock: none
+app role on page_note: DELETE, INSERT, SELECT, UPDATE
 app role on registrar: DELETE, INSERT, SELECT, UPDATE
 app role on secret: DELETE, INSERT, SELECT, UPDATE
 app role on server: DELETE, INSERT, SELECT, UPDATE
@@ -198,6 +199,10 @@ column iso_image.image_bytes: bytea, null
 column iso_image.image_mime: text, null
 column iso_image.name: citext, not null
 column iso_image.updated_at: timestamp with time zone, not null, default now()
+column page_note.body: text, not null
+column page_note.created_at: timestamp with time zone, not null, default now()
+column page_note.page: text, not null
+column page_note.updated_at: timestamp with time zone, not null, default now()
 column registrar.created_at: timestamp with time zone, not null, default now()
 column registrar.icon_bytes: bytea, null
 column registrar.icon_mime: text, null
@@ -425,6 +430,9 @@ constraint iso_image.iso_image_image_mime_allowed: CHECK ((image_mime = ANY (ARR
 constraint iso_image.iso_image_image_size_limit: CHECK ((octet_length(image_bytes) <= 131072))
 constraint iso_image.iso_image_name_unique: UNIQUE (name)
 constraint iso_image.iso_image_pkey: PRIMARY KEY (id)
+constraint page_note.page_note_body_not_empty: CHECK ((body <> ''::text))
+constraint page_note.page_note_page_path: CHECK ((page ~~ '/%'::text))
+constraint page_note.page_note_pkey: PRIMARY KEY (page)
 constraint registrar.registrar_icon_both_or_none: CHECK (((icon_mime IS NULL) = (icon_bytes IS NULL)))
 constraint registrar.registrar_icon_mime_allowed: CHECK ((icon_mime = ANY (ARRAY['image/png'::text, 'image/jpeg'::text, 'image/webp'::text])))
 constraint registrar.registrar_icon_size_limit: CHECK ((octet_length(icon_bytes) <= 131072))
@@ -588,6 +596,7 @@ index domain_reminder_pkey: CREATE UNIQUE INDEX domain_reminder_pkey ON qpanel.d
 index email_change_pkey: CREATE UNIQUE INDEX email_change_pkey ON qpanel.email_change USING btree (id_admin)
 index iso_image_name_unique: CREATE UNIQUE INDEX iso_image_name_unique ON qpanel.iso_image USING btree (name)
 index iso_image_pkey: CREATE UNIQUE INDEX iso_image_pkey ON qpanel.iso_image USING btree (id)
+index page_note_pkey: CREATE UNIQUE INDEX page_note_pkey ON qpanel.page_note USING btree (page)
 index registrar_name_unique: CREATE UNIQUE INDEX registrar_name_unique ON qpanel.registrar USING btree (name)
 index registrar_pkey: CREATE UNIQUE INDEX registrar_pkey ON qpanel.registrar USING btree (id)
 index secret_pkey: CREATE UNIQUE INDEX secret_pkey ON qpanel.secret USING btree (id)
@@ -656,6 +665,7 @@ trigger domain.domain_set_updated_at: CREATE TRIGGER domain_set_updated_at BEFOR
 trigger domain_reminder.domain_reminder_set_updated_at: CREATE TRIGGER domain_reminder_set_updated_at BEFORE UPDATE ON qpanel.domain_reminder FOR EACH ROW EXECUTE FUNCTION set_updated_at()
 trigger email_change.email_change_set_updated_at: CREATE TRIGGER email_change_set_updated_at BEFORE UPDATE ON qpanel.email_change FOR EACH ROW EXECUTE FUNCTION set_updated_at()
 trigger iso_image.iso_image_set_updated_at: CREATE TRIGGER iso_image_set_updated_at BEFORE UPDATE ON qpanel.iso_image FOR EACH ROW EXECUTE FUNCTION set_updated_at()
+trigger page_note.page_note_set_updated_at: CREATE TRIGGER page_note_set_updated_at BEFORE UPDATE ON qpanel.page_note FOR EACH ROW EXECUTE FUNCTION set_updated_at()
 trigger registrar.registrar_set_updated_at: CREATE TRIGGER registrar_set_updated_at BEFORE UPDATE ON qpanel.registrar FOR EACH ROW EXECUTE FUNCTION set_updated_at()
 trigger secret.secret_audit_created: CREATE TRIGGER secret_audit_created AFTER INSERT ON qpanel.secret FOR EACH ROW EXECUTE FUNCTION audit_secret_change()
 trigger secret.secret_audit_removed: CREATE TRIGGER secret_audit_removed AFTER DELETE ON qpanel.secret FOR EACH ROW EXECUTE FUNCTION audit_secret_change()
