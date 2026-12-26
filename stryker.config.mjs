@@ -37,15 +37,5 @@ export default {
    * in the sandbox before it packs anything, so a stale one would only be noise.
    */
   ignorePatterns: ['.qodana', 'coverage', 'dist', '.env', '.env.*'],
-  mutate: [
-    'src/**/*.mts',
-    'migrations/**/*.mts',
-    /*
-     * src/bin.mts is the process wiring: it reads the env file, calls main() and sets the exit code.
-     * Everything it decides lives in src/cli.mts, which IS mutated. Killing a mutant in the wiring would
-     * take a test that spawns the process only to assert on its exit code. vitest.config.mts leaves it out
-     * of coverage for the same reason.
-     */
-    '!src/bin.mts'
-  ]
+  mutate: ['src/**/*.mts', 'migrations/**/*.mts']
 }

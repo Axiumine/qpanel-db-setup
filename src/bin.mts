@@ -2,8 +2,7 @@
 // The one entry point: `yarn migrate:up|down|status|create` runs this file, which Node executes as it is
 // (type stripping). In the published package the compiled `dist/src/bin.mjs` is the `qpanel-db-setup` bin: Node
 // does not strip types under node_modules, which is why `yarn build` exists. Everything it decides lives in
-// cli.mts, which is tested; what is left here is the wiring to the process, and it is named in
-// coverage-exempt.txt for that reason.
+// cli.mts; what is left here is the wiring to the process, tested with what it wires mocked (test/unit/bin.test.mts).
 import { fileURLToPath } from 'node:url'
 
 import { main } from './cli.mts'

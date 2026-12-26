@@ -11,10 +11,4 @@
 # silence, with the run still green, which is the failure this file exists to close. One line per file is
 # the cost, and it is the point: an untestable source file becomes a visible decision.
 
-# The process wiring: it reads this repo's env file, calls main() and sets the exit code. Everything it
-# decides lives in src/cli.mts, which IS covered and IS mutated. Covering the wiring takes a test that
-# spawns the process only to assert on its exit code. stryker.config.mjs leaves it out for the same reason.
-src/bin.mts
-
-# The same, for the mutation gate's infrastructure check: it hands its arguments to scripts/mutation-infra.mjs, which IS covered.
-scripts/mutation-infra-check.mjs
+# No file is exempt today: the report accounts for every one (owner, 2026-12-26).

@@ -10,6 +10,11 @@ A new migration is a change to every service that installs the package: it reach
 
 ## [Unreleased]
 
+### Changed
+
+- The tests cover `src/bin.mts` and `scripts/mutation-infra-check.mjs`, and the mutation gate mutates `bin.mts`: coverage
+  exempts no file. Ships no change to what the package does.
+
 ## [0.27.0] - 2026-12-26
 
 ### Added
