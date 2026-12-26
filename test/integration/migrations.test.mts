@@ -546,6 +546,70 @@ describe('the migrations, one at a time, against a real PostgreSQL', () => {
     await succeeds(migrator.migrateToLatest())
   })
 
+  it('datacenter-providers makes a provider of each text, gives every datacenter its own, and writes the name back', async () => {
+    // A datacenter with neither region can only be written before the check on it, and the backfill has to get past it.
+    await succeeds(migrator.migrateTo('20261222120000-create-email-change'))
+    await sql`INSERT INTO qpanel.datacenter (name, provider) VALUES ('nowhere', 'ovh')`.execute(db)
+    await succeeds(migrator.migrateTo('20261224000000-db-instance-node-server'))
+    await sql`
+      INSERT INTO qpanel.datacenter (name, region, provider, created_at)
+      VALUES ('first', 'rack 1', ' Hetzner ', '2020-01-01'), ('second', 'rack 2', 'HETZNER', '2021-01-01'),
+             ('blank', 'rack 3', '  ', now()), ('none', 'rack 4', NULL, now())
+    `.execute(db)
+    const stamps = async (): Promise<unknown[]> =>
+      (await sql`SELECT name, updated_at FROM qpanel.datacenter ORDER BY name`.execute(db)).rows
+    const before = await stamps()
+
+    await succeeds(migrator.migrateTo('20261226000000-datacenter-providers'))
+
+    const named = await sql<{ name: string; provider: string | null }>`
+      SELECT center.name, provider.name::text AS provider
+      FROM qpanel.datacenter AS center
+      LEFT JOIN qpanel.datacenter_provider AS provider ON provider.id = center.id_datacenter_provider
+      ORDER BY center.name
+    `.execute(db)
+    expect(named.rows).toEqual([
+      { name: 'blank', provider: null },
+      { name: 'first', provider: 'Hetzner' },
+      { name: 'none', provider: null },
+      { name: 'nowhere', provider: 'ovh' },
+      { name: 'second', provider: 'Hetzner' }
+    ])
+    expect((await sql`SELECT name::text FROM qpanel.datacenter_provider ORDER BY name`.execute(db)).rows).toEqual([
+      { name: 'Hetzner' },
+      { name: 'ovh' }
+    ])
+    expect(await stamps()).toEqual(before)
+
+    // A password of a provider must not outlive the table that names it.
+    await sql`
+      WITH password AS (
+        INSERT INTO qpanel.secret (purpose, ciphertext, iv, auth_tag, wrapped_dek, key_version)
+        VALUES ('revert', ${Buffer.from([1])}, ${Buffer.from([2])}, ${Buffer.from([3])}, ${Buffer.from([4])}, 1) RETURNING id
+      )
+      UPDATE qpanel.datacenter_provider SET id_secret = password.id FROM password WHERE name = 'ovh'
+    `.execute(db)
+
+    await succeeds(migrator.migrateDown())
+
+    expect((await sql`SELECT name, provider FROM qpanel.datacenter ORDER BY name`.execute(db)).rows).toEqual([
+      { name: 'blank', provider: null },
+      { name: 'first', provider: 'Hetzner' },
+      { name: 'none', provider: null },
+      { name: 'nowhere', provider: 'ovh' },
+      { name: 'second', provider: 'Hetzner' }
+    ])
+    expect((await sql`SELECT id FROM qpanel.secret`.execute(db)).rows).toEqual([])
+    expect(await stamps()).toEqual(before)
+    const { rows } = await sql<{ enabled: string }>`
+      SELECT tgenabled AS enabled FROM pg_trigger WHERE tgname = 'datacenter_set_updated_at'
+    `.execute(db)
+    expect(rows).toEqual([{ enabled: 'O' }])
+
+    await revertAll(migrator)
+    await succeeds(migrator.migrateToLatest())
+  })
+
   it('leaves the schema as the committed snapshot says (test/__snapshots__/schema.txt)', async () => {
     await expect((await describeSchema(db)).join('\n') + '\n').toMatchFileSnapshot('../__snapshots__/schema.txt')
   })

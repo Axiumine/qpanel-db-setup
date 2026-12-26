@@ -10,6 +10,17 @@ A new migration is a change to every service that installs the package: it reach
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-26
+
+### Added
+
+- Migration `datacenter-providers`: the table `datacenter_provider` holds the providers of the datacenters (a name unique
+  ignoring case, an optional `http(s)` website, user name and password, the password a `secret` row deleted with its provider).
+  `datacenter` loses the free text `provider` and gains `id_datacenter_provider`; every text a datacenter had becomes a provider,
+  and a provider a datacenter names cannot be deleted. A service that takes `@axiumine/qpanel-common` `^0.24.0` needs it: run the
+  migration before the service starts. Reverting it writes each provider's name back and drops the table, with the websites,
+  user names and passwords it held.
+
 ## [0.17.0] - 2026-12-24
 
 ### Added
