@@ -35,7 +35,8 @@ export default defineConfig({
        * force-lists every file at 0% until it has a test. (`coverage.all` is gone since vitest 4.)
        * scripts/coverage-audit.mjs, which runs after vitest in `yarn test:cov`, proves the list is complete.
        */
-      include: ['src/**/*.mts', 'migrations/**/*.mts', 'scripts/mutation-infra.mjs', 'scripts/mutation-infra-check.mjs'],
+      // scripts/ is what runs around the gates (the coverage audit, the mutation gate's infrastructure check): counted too.
+      include: ['src/**/*.mts', 'migrations/**/*.mts', 'scripts/**/*.mjs'],
       reporter: ['text', 'text-summary', 'html', 'lcov'],
       thresholds: { 100: true }
     }
