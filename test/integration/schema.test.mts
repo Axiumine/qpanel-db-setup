@@ -3026,3 +3026,38 @@ describe('datacenter_provider', () => {
     expect(await count('secret')).toBe(0)
   })
 })
+
+describe('the logo and the colour of a datacenter provider', () => {
+  const insert = (column: string, value: unknown): RawBuilder<unknown> =>
+    sql`INSERT INTO qpanel.datacenter_provider (name, ${sql.ref(column)}) VALUES (${column}, ${value})`
+
+  it.each(['image/png', 'image/jpeg', 'image/webp'])('takes a %s logo of 128 KB', async (mime) => {
+    await accepted(
+      sql`INSERT INTO qpanel.datacenter_provider (name, logo_mime, logo_bytes) VALUES ('a', ${mime}, ${Buffer.alloc(131072)})`
+    )
+  })
+
+  it.each([
+    ['another type', 'image/svg+xml', Buffer.from([1]), 'datacenter_provider_logo_mime_allowed'],
+    ['a logo over 128 KB', 'image/png', Buffer.alloc(131073), 'datacenter_provider_logo_size_limit'],
+    ['a type with no bytes', 'image/png', null, 'datacenter_provider_logo_both_or_none'],
+    ['bytes with no type', null, Buffer.from([1]), 'datacenter_provider_logo_both_or_none']
+  ])('refuses %s', async (_what, mime, bytes, constraint) => {
+    await rejected(
+      sql`INSERT INTO qpanel.datacenter_provider (name, logo_mime, logo_bytes) VALUES ('a', ${mime}, ${bytes})`,
+      '23514',
+      constraint
+    )
+  })
+
+  it.each(['#000000', '#ffffff', '#1a2b3c'])('takes the colour %s', async (color) => {
+    await accepted(insert('color', color))
+  })
+
+  it.each(['#FFFFFF', '#fff', '000000', '#0000000', 'red', '#00000g', '#000000\n', ''])(
+    'refuses %j as a colour',
+    async (color) => {
+      await rejected(insert('color', color), '23514', 'datacenter_provider_color_hex')
+    }
+  )
+})

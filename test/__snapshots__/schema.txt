@@ -109,9 +109,12 @@ column datacenter_map_view.latitude: double precision, not null
 column datacenter_map_view.longitude: double precision, not null
 column datacenter_map_view.updated_at: timestamp with time zone, not null, default now()
 column datacenter_map_view.zoom: smallint, not null
+column datacenter_provider.color: text, null
 column datacenter_provider.created_at: timestamp with time zone, not null, default now()
 column datacenter_provider.id: uuid, not null, default uuidv7()
 column datacenter_provider.id_secret: uuid, null
+column datacenter_provider.logo_bytes: bytea, null
+column datacenter_provider.logo_mime: text, null
 column datacenter_provider.name: citext, not null
 column datacenter_provider.updated_at: timestamp with time zone, not null, default now()
 column datacenter_provider.username: text, null
@@ -358,7 +361,11 @@ constraint datacenter_map_view.datacenter_map_view_longitude_range: CHECK (((lon
 constraint datacenter_map_view.datacenter_map_view_pkey: PRIMARY KEY (id_admin)
 constraint datacenter_map_view.datacenter_map_view_zoom_range: CHECK (((zoom >= 0) AND (zoom <= 19)))
 constraint datacenter_map_view.id_admin: FOREIGN KEY (id_admin) REFERENCES admin(id) ON DELETE CASCADE
+constraint datacenter_provider.datacenter_provider_color_hex: CHECK ((color ~ '^#[0-9a-f]{6}$'::text))
 constraint datacenter_provider.datacenter_provider_id_secret_unique: UNIQUE (id_secret)
+constraint datacenter_provider.datacenter_provider_logo_both_or_none: CHECK (((logo_mime IS NULL) = (logo_bytes IS NULL)))
+constraint datacenter_provider.datacenter_provider_logo_mime_allowed: CHECK ((logo_mime = ANY (ARRAY['image/png'::text, 'image/jpeg'::text, 'image/webp'::text])))
+constraint datacenter_provider.datacenter_provider_logo_size_limit: CHECK ((octet_length(logo_bytes) <= 131072))
 constraint datacenter_provider.datacenter_provider_name_unique: UNIQUE (name)
 constraint datacenter_provider.datacenter_provider_pkey: PRIMARY KEY (id)
 constraint datacenter_provider.datacenter_provider_website_url_scheme: CHECK ((website_url ~* '^https?://.'::text))

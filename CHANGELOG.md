@@ -10,6 +10,14 @@ A new migration is a change to every service that installs the package: it reach
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-26
+
+### Added
+
+- Migration `datacenter-provider-logo-color`: `datacenter_provider` gains an optional logo (PNG, JPEG or WebP of at most
+  128 KB) and an optional colour (`#rrggbb`, lower case). A service that takes `@axiumine/qpanel-common` `^0.25.0` needs it:
+  run the migration before the service starts. Reverting it drops the logos and colours.
+
 ## [0.18.0] - 2026-12-26
 
 ### Added
