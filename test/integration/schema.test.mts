@@ -2145,6 +2145,20 @@ describe('app_database, app_database_user and subdomain_app_database', () => {
     await accepted(sql`INSERT INTO qpanel.app_database_user (id_app_database, username) VALUES (${second}, 'shop_app')`)
   })
 
+  it('has an authentication database that is optional', async () => {
+    const database = await appDatabase(await dbInstance())
+    await appDatabaseUser(database, null, 'unset')
+    await accepted(
+      sql`INSERT INTO qpanel.app_database_user (id_app_database, username, auth_database) VALUES (${database}, 'set', 'admin')`
+    )
+
+    const stored = (username: string): Promise<{ auth_database: string | null }> =>
+      one(sql<{ auth_database: string | null }>`SELECT auth_database FROM qpanel.app_database_user WHERE username = ${username}`)
+
+    expect(await stored('unset')).toEqual({ auth_database: null })
+    expect(await stored('set')).toEqual({ auth_database: 'admin' })
+  })
+
   it('has a secret that is optional, unique and restricting, like an account has', async () => {
     const database = await appDatabase(await dbInstance())
     const secretId = await secret()
