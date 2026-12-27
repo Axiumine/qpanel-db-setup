@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import fc from 'fast-check'
+import * as fc from 'fast-check'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 
 import { loadEnvFile } from '../../src/env.mts'
@@ -46,23 +46,26 @@ describe('the database a run targets, for any set of URLs', () => {
   it.each([
     ['migrator', resolveTarget, 'DATABASE_MIGRATOR_URL'],
     ['app', resolveAppTarget, 'DATABASE_URL']
-  ] as const)('is the %s URL that was asked for, or a refusal that names it and quotes nothing', (_role, resolve, name) => {
-    fc.assert(
-      fc.property(environment, fc.boolean(), (env, test) => {
-        const key = test ? `${name}_TEST` : name
-        const wanted = (env as NodeJS.ProcessEnv)[key]
+  ] as const)(
+    'is the %s URL that was asked for, or a refusal that names it and quotes nothing',
+    async (_role, resolve, name) => {
+      await fc.assert(
+        fc.property(environment, fc.boolean(), (env, test) => {
+          const key = test ? `${name}_TEST` : name
+          const wanted = (env as NodeJS.ProcessEnv)[key]
 
-        const outcome = refusalOf(() => resolve(test, env))
+          const outcome = refusalOf(() => resolve(test, env))
 
-        if (wanted) {
-          expect(outcome).toEqual({ value: { label: test ? 'test' : 'main', key, url: wanted } })
-        } else {
-          expect(outcome).toHaveProperty('message', expect.stringContaining(`${key} is not set.`))
-          expectNoValueQuoted((outcome as { message: string }).message, env)
-        }
-      })
-    )
-  })
+          if (wanted) {
+            expect(outcome).toEqual({ value: { label: test ? 'test' : 'main', key, url: wanted } })
+          } else {
+            expect(outcome).toHaveProperty('message', expect.stringContaining(`${key} is not set.`))
+            expectNoValueQuoted((outcome as { message: string }).message, env)
+          }
+        })
+      )
+    }
+  )
 })
 
 describe('the Redis settings, for any partly set environment', () => {
@@ -79,8 +82,8 @@ describe('the Redis settings, for any partly set environment', () => {
     REDIS_PASSWORD: setting
   })
 
-  it('answers three root nodes, or refuses without quoting any value', () => {
-    fc.assert(
+  it('answers three root nodes, or refuses without quoting any value', async () => {
+    await fc.assert(
       fc.property(environment, (env) => {
         const outcome = refusalOf(() => redisConfigFromEnv(env))
 
@@ -107,10 +110,10 @@ describe('an env file, whatever it holds', () => {
     fc.string({ unit: 'binary', maxLength: 30 })
   )
   const content = fc.array(line, { maxLength: 8 }).map((lines) => lines.join('\n'))
-  const exported = fc.dictionary(name, fc.oneof(fc.constant(''), secret))
+  const exported: fc.Arbitrary<Record<string, string>> = fc.dictionary(name, fc.oneof(fc.constant(''), secret))
 
-  it('never replaces an exported value, never sets an empty one, and reports exactly the names it set', () => {
-    fc.assert(
+  it('never replaces an exported value, never sets an empty one, and reports exactly the names it set', async () => {
+    await fc.assert(
       fc.property(content, exported, (text, before) => {
         const path = join(directory, 'env')
         writeFileSync(path, text)

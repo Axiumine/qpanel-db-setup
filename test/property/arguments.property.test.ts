@@ -2,7 +2,7 @@
 // the mutation run on purpose (vitest.mutation.config.mts).
 import { basename } from 'node:path'
 
-import fc from 'fast-check'
+import * as fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
 
 import { type Invocation, parseInvocation, USAGE } from '../../src/arguments.mts'
@@ -61,8 +61,8 @@ function understood(argv: readonly string[]): Invocation | undefined {
 }
 
 describe('parseInvocation, for any command line', () => {
-  it('answers with a known command or throws an Error', () => {
-    fc.assert(
+  it('answers with a known command or throws an Error', async () => {
+    await fc.assert(
       fc.property(commandLine, (argv) => {
         const invocation = understood(argv)
 
@@ -72,8 +72,8 @@ describe('parseInvocation, for any command line', () => {
   })
 
   // A dropped --test would send a command meant for the test database to the main one.
-  it('never drops --test: the line is refused, or the invocation targets the test database', () => {
-    fc.assert(
+  it('never drops --test: the line is refused, or the invocation targets the test database', async () => {
+    await fc.assert(
       fc.property(withFlag('--test'), (argv) => {
         const invocation = understood(argv)
 
@@ -82,8 +82,8 @@ describe('parseInvocation, for any command line', () => {
     )
   })
 
-  it('never ignores --path: only a master-key command accepts it', () => {
-    fc.assert(
+  it('never ignores --path: only a master-key command accepts it', async () => {
+    await fc.assert(
       fc.property(fc.oneof(withFlag('--path=other.json'), withFlag('--path', 'other.json')), (argv) => {
         const invocation = understood(argv)
 
@@ -93,7 +93,7 @@ describe('parseInvocation, for any command line', () => {
   })
 
   // `retire` destroys a key: a version that is rounded or reinterpreted would destroy another one.
-  it('takes a key version only when the number is exactly what was typed', () => {
+  it('takes a key version only when the number is exactly what was typed', async () => {
     const typed = fc.oneof(
       integer,
       integer.map((digits) => `0${digits}`),
@@ -101,7 +101,7 @@ describe('parseInvocation, for any command line', () => {
       fc.constantFrom('1e3', '0x10', '1.0', '+1', '1_000', '9007199254740993', '١'),
       fc.string({ unit: 'binary' })
     )
-    fc.assert(
+    await fc.assert(
       fc.property(typed, (version) => {
         const invocation = understood(['master-key', 'retire', version, '--path', 'key.json'])
         if (invocation === undefined) return
@@ -128,8 +128,8 @@ describe('a refused command line, with a connection URL in it', () => {
     (url: string) => `-${url}`
   )
 
-  it('never quotes any part of it', () => {
-    fc.assert(
+  it('never quotes any part of it', async () => {
+    await fc.assert(
       fc.property(
         password,
         spelling,
@@ -158,7 +158,7 @@ describe('a refused command line, with a connection URL in it', () => {
 describe('a refused command line', () => {
   it('ends with exit code 2, one reason and the usage, before anything is reached', async () => {
     await fc.assert(
-      fc.asyncProperty(commandLine, async (argv) => {
+      fc.property(commandLine, async (argv) => {
         fc.pre(understood(argv) === undefined)
         const out: string[] = []
         const err: string[] = []
@@ -191,8 +191,8 @@ describe('migrationFileName, for any name', () => {
   const now = fc.date({ min: new Date('2000-01-01T00:00:00Z'), max: new Date('9999-01-01T00:00:00Z'), noInvalidDate: true })
 
   // The name becomes a path inside the migrations folder: it must never lead out of it.
-  it('refuses it, or answers one timestamped file name with no path in it', () => {
-    fc.assert(
+  it('refuses it, or answers one timestamped file name with no path in it', async () => {
+    await fc.assert(
       fc.property(name, now, (typed, at) => {
         let file: string
         try {
