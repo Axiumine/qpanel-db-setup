@@ -16,6 +16,13 @@ A new migration is a change to every service that installs the package: it reach
   exempts no file. Ships no change to what the package does.
 - The coverage gate counts `scripts/coverage-audit.mjs`, which has tests of its own. Ships no change to what the package does.
 
+## [0.28.0] - 2026-12-27
+
+### Added
+
+- Migration `20261227020000-app-database-user-auth-database`: the column `app_database_user.auth_database`, the database an
+  application database user authenticates against (MongoDB's `authSource`), nullable.
+
 ## [0.27.0] - 2026-12-26
 
 ### Added

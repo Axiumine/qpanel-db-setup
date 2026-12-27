@@ -50,6 +50,7 @@ column app_database.id: uuid, not null, default uuidv7()
 column app_database.id_db_instance: uuid, not null
 column app_database.name: text, not null
 column app_database.updated_at: timestamp with time zone, not null, default now()
+column app_database_user.auth_database: text, null
 column app_database_user.created_at: timestamp with time zone, not null, default now()
 column app_database_user.host_pattern: text, null, default '%'::text
 column app_database_user.id: uuid, not null, default uuidv7()
