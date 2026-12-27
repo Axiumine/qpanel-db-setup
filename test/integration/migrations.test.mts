@@ -712,6 +712,8 @@ describe('the migrations, one at a time, against a real PostgreSQL', () => {
 
     await sql`UPDATE qpanel.ssh_user SET id_password_secret = NULL`.execute(db)
     await succeeds(migrator.migrateTo(before))
+    // The user has no way to log in, which the revert of `ssh-login-per-way` cannot write back.
+    await sql`DELETE FROM qpanel.ssh_user`.execute(db)
 
     await revertAll(migrator)
     await succeeds(migrator.migrateToLatest())
