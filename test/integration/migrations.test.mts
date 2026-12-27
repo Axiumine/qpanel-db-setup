@@ -719,6 +719,66 @@ describe('the migrations, one at a time, against a real PostgreSQL', () => {
     await succeeds(migrator.migrateToLatest())
   })
 
+  it('create-system-user going down removes the system users and their passwords', async () => {
+    const before = '20261227040000-ssh-user-account'
+    await revertAll(migrator)
+    await succeeds(migrator.migrateTo('20261227050000-create-system-user'))
+    await sql`
+      WITH center AS (INSERT INTO qpanel.datacenter (name, region) VALUES ('system', 'rack 1') RETURNING id),
+           machine AS (INSERT INTO qpanel.server (id_datacenter, name) SELECT id, 'web1' FROM center RETURNING id),
+           password AS (
+             INSERT INTO qpanel.secret (purpose, ciphertext, iv, auth_tag, wrapped_dek, key_version)
+             VALUES ('system_user.password', '\\x01', '\\x02', '\\x03', '\\x04', 1) RETURNING id
+           )
+      INSERT INTO qpanel.system_user (id_server, username, id_password_secret)
+      SELECT machine.id, 'ada', password.id FROM machine, password
+    `.execute(db)
+
+    await succeeds(migrator.migrateTo(before))
+
+    expect((await sql`SELECT id FROM qpanel.secret`.execute(db)).rows).toEqual([])
+    await revertAll(migrator)
+    await succeeds(migrator.migrateToLatest())
+  })
+
+  it('drop-ssh-user-account refuses while an SSH user holds a shell, a note or a password, and goes once none does', async () => {
+    const before = '20261227050000-create-system-user'
+    const after = '20261227060000-drop-ssh-user-account'
+    await revertAll(migrator)
+    await succeeds(migrator.migrateTo(before))
+    await sql`
+      WITH center AS (INSERT INTO qpanel.datacenter (name, region) VALUES ('dropped', 'rack 1') RETURNING id),
+           machine AS (INSERT INTO qpanel.server (id_datacenter, name) SELECT id, 'web1' FROM center RETURNING id)
+      INSERT INTO qpanel.ssh_user (id_server, username) SELECT id, 'ada' FROM machine
+    `.execute(db)
+    const refused = async (set: ReturnType<typeof sql>): Promise<void> => {
+      await sql`UPDATE qpanel.ssh_user SET ${set}`.execute(db)
+
+      const { error } = await migrator.migrateTo(after)
+
+      expect(error).toMatchObject({
+        code: 'P0001',
+        message: 'an SSH user keeps a shell, a note or an account password: remove them first'
+      })
+      await sql`UPDATE qpanel.ssh_user SET shell = NULL, notes = NULL, id_password_secret = NULL`.execute(db)
+    }
+    const { rows } = await sql<{ id: string }>`
+      INSERT INTO qpanel.secret (purpose, ciphertext, iv, auth_tag, wrapped_dek, key_version)
+      VALUES ('ssh_user.password', '\\x01', '\\x02', '\\x03', '\\x04', 1) RETURNING id
+    `.execute(db)
+
+    await refused(sql`shell = '/bin/sh'`)
+    await refused(sql`notes = 'a note'`)
+    await refused(sql`id_password_secret = ${rows[0]?.id}`)
+
+    await succeeds(migrator.migrateTo(after))
+
+    // The user has no way to log in, which the revert of `ssh-login-per-way` cannot write back.
+    await sql`DELETE FROM qpanel.ssh_user`.execute(db)
+    await revertAll(migrator)
+    await succeeds(migrator.migrateToLatest())
+  })
+
   it('leaves the schema as the committed snapshot says (test/__snapshots__/schema.txt)', async () => {
     await expect((await describeSchema(db)).join('\n') + '\n').toMatchFileSnapshot('../__snapshots__/schema.txt')
   })
