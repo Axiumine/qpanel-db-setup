@@ -10,8 +10,12 @@ A new migration is a change to every service that installs the package: it reach
 
 ## [Unreleased]
 
+## [0.29.0] - 2026-12-27
+
 ### Changed
 
+- Migration `20261227030000-svg-logos`: a registrar's icon, a datacenter provider's logo and an ISO image's picture may be
+  `image/svg+xml` too. Reverting it drops the SVG ones.
 - The tests cover `src/bin.mts` and `scripts/mutation-infra-check.mjs`, and the mutation gate mutates `bin.mts`: coverage
   exempts no file. Ships no change to what the package does.
 - The coverage gate counts `scripts/coverage-audit.mjs`, which has tests of its own. Ships no change to what the package does.

@@ -173,6 +173,7 @@ second kept by a `BEFORE UPDATE` trigger. The tables follow the workspace's
 | `…20261227000000-server-raid-groups` | the enums `raid_kind` (`hardware`, `software`) and `raid_level` (`raid0`, `raid1`, `raid5`, `raid6`, `raid10`, `raid50`, `raid60`); `server_raid_group` (a server's RAID groups in order); `server_disk` gains `id_raid_group` (its group, or none; a group's disks go with it), and its `position` counts within the group |
 | `…20261227010000-server-reverse-dns` | `server_reverse_dns` holds the reverse DNS name of a server's public address, one per address at most, gone with the server or when the address leaves its public lists |
 | `…20261227020000-app-database-user-auth-database` | `app_database_user.auth_database`, the database an application database user authenticates against (MongoDB's `authSource`), nullable |
+| `…20261227030000-svg-logos` | `registrar.icon_mime`, `datacenter_provider.logo_mime` and `iso_image.image_mime` take `image/svg+xml` too |
 
 A table that owns a secret (`db_account`, `app_database_user`, `datacenter_provider`) has an `AFTER DELETE` trigger that deletes its `secret` row, so a
 deleted account leaves no ciphertext behind. Foreign keys that point at a parent that owns its children cascade; every other one

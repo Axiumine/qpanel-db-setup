@@ -341,22 +341,19 @@ describe('registrar', () => {
     )
   })
 
-  it.each(['image/png', 'image/jpeg', 'image/webp'])('accepts a %s icon', async (mime) => {
+  it.each(['image/png', 'image/jpeg', 'image/webp', 'image/svg+xml'])('accepts a %s icon', async (mime) => {
     await accepted(
       sql`INSERT INTO qpanel.registrar (name, icon_mime, icon_bytes) VALUES (${mime}, ${mime}, ${Buffer.from([1, 2, 3])})`
     )
   })
 
-  it.each(['image/svg+xml', 'image/gif', 'IMAGE/PNG', 'text/html', ''])(
-    'refuses a %s icon: no SVG, no script risk',
-    async (mime) => {
-      await rejected(
-        sql`INSERT INTO qpanel.registrar (name, icon_mime, icon_bytes) VALUES ('Icon', ${mime}, ${Buffer.from([1])})`,
-        '23514',
-        'registrar_icon_mime_allowed'
-      )
-    }
-  )
+  it.each(['image/svg', 'image/gif', 'IMAGE/PNG', 'text/html', ''])('refuses a %s icon', async (mime) => {
+    await rejected(
+      sql`INSERT INTO qpanel.registrar (name, icon_mime, icon_bytes) VALUES ('Icon', ${mime}, ${Buffer.from([1])})`,
+      '23514',
+      'registrar_icon_mime_allowed'
+    )
+  })
 
   it('accepts an icon of exactly 128 KB and refuses one byte more', async () => {
     await accepted(
@@ -2766,14 +2763,14 @@ describe('iso_image', () => {
     await rejected(sql`INSERT INTO qpanel.iso_image (image_mime) VALUES (NULL)`, '23502')
   })
 
-  it.each(['image/png', 'image/jpeg', 'image/webp'])('takes a %s picture of 128 KB', async (mime) => {
+  it.each(['image/png', 'image/jpeg', 'image/webp', 'image/svg+xml'])('takes a %s picture of 128 KB', async (mime) => {
     await accepted(
       sql`INSERT INTO qpanel.iso_image (name, image_mime, image_bytes) VALUES ('Debian', ${mime}, ${Buffer.alloc(131072)})`
     )
   })
 
   it.each([
-    ['another type', 'image/svg+xml', Buffer.from([1]), 'iso_image_image_mime_allowed'],
+    ['another type', 'image/gif', Buffer.from([1]), 'iso_image_image_mime_allowed'],
     ['a picture over 128 KB', 'image/png', Buffer.alloc(131073), 'iso_image_image_size_limit'],
     ['a type with no bytes', 'image/png', null, 'iso_image_image_both_or_none'],
     ['bytes with no type', null, Buffer.from([1]), 'iso_image_image_both_or_none']
@@ -3355,14 +3352,14 @@ describe('the logo and the colour of a datacenter provider', () => {
   const insert = (column: string, value: unknown): RawBuilder<unknown> =>
     sql`INSERT INTO qpanel.datacenter_provider (name, ${sql.ref(column)}) VALUES ('a', ${value})`
 
-  it.each(['image/png', 'image/jpeg', 'image/webp'])('takes a %s logo of 128 KB', async (mime) => {
+  it.each(['image/png', 'image/jpeg', 'image/webp', 'image/svg+xml'])('takes a %s logo of 128 KB', async (mime) => {
     await accepted(
       sql`INSERT INTO qpanel.datacenter_provider (name, logo_mime, logo_bytes) VALUES ('a', ${mime}, ${Buffer.alloc(131072)})`
     )
   })
 
   it.each([
-    ['another type', 'image/svg+xml', Buffer.from([1]), 'datacenter_provider_logo_mime_allowed'],
+    ['another type', 'image/gif', Buffer.from([1]), 'datacenter_provider_logo_mime_allowed'],
     ['a logo over 128 KB', 'image/png', Buffer.alloc(131073), 'datacenter_provider_logo_size_limit'],
     ['a type with no bytes', 'image/png', null, 'datacenter_provider_logo_both_or_none'],
     ['bytes with no type', null, Buffer.from([1]), 'datacenter_provider_logo_both_or_none']

@@ -114,6 +114,36 @@ describe('the migrations, one at a time, against a real PostgreSQL', () => {
     await succeeds(migrator.migrateToLatest())
   })
 
+  it('svg-logos going down drops the SVG logos and leaves the others', async () => {
+    await succeeds(migrator.migrateTo('20261227030000-svg-logos'))
+    const logo = Buffer.from([1])
+    await sql`
+      INSERT INTO qpanel.registrar (name, icon_mime, icon_bytes)
+      VALUES ('Vector', 'image/svg+xml', ${logo}), ('Raster', 'image/png', ${logo})
+    `.execute(db)
+    await sql`INSERT INTO qpanel.iso_image (name, image_mime, image_bytes) VALUES ('Vector', 'image/svg+xml', ${logo})`.execute(
+      db
+    )
+    await sql`
+      INSERT INTO qpanel.datacenter_provider (name, logo_mime, logo_bytes) VALUES ('Vector', 'image/svg+xml', ${logo})
+    `.execute(db)
+
+    await succeeds(migrator.migrateTo('20261227020000-app-database-user-auth-database'))
+    expect((await sql`SELECT name, icon_mime, icon_bytes FROM qpanel.registrar ORDER BY name`.execute(db)).rows).toEqual([
+      { name: 'Raster', icon_mime: 'image/png', icon_bytes: logo },
+      { name: 'Vector', icon_mime: null, icon_bytes: null }
+    ])
+    expect((await sql`SELECT image_mime, image_bytes FROM qpanel.iso_image`.execute(db)).rows).toEqual([
+      { image_mime: null, image_bytes: null }
+    ])
+    expect((await sql`SELECT logo_mime, logo_bytes FROM qpanel.datacenter_provider`.execute(db)).rows).toEqual([
+      { logo_mime: null, logo_bytes: null }
+    ])
+
+    await revertAll(migrator)
+    await succeeds(migrator.migrateToLatest())
+  })
+
   it('secret-value-changed-at dates the secrets that exist by their last update, leaves updated_at alone and keeps the trigger armed', async () => {
     await succeeds(migrator.migrateTo('20261127001800-billing-fields'))
     await sql`
