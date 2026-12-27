@@ -10,6 +10,13 @@ A new migration is a change to every service that installs the package: it reach
 
 ## [Unreleased]
 
+## [0.30.0] - 2026-12-27
+
+### Added
+
+- Migration `20261227040000-ssh-user-account`: the columns `ssh_user.shell`, `ssh_user.notes` and
+  `ssh_user.id_password_secret`, the account's password, all nullable.
+
 ## [0.29.0] - 2026-12-27
 
 ### Changed

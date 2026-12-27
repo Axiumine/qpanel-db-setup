@@ -689,6 +689,34 @@ describe('the migrations, one at a time, against a real PostgreSQL', () => {
     await succeeds(migrator.migrateToLatest())
   })
 
+  it('ssh-user-account refuses to go back while a user keeps an account password, and goes back once none does', async () => {
+    const before = '20261227030000-svg-logos'
+    const after = '20261227040000-ssh-user-account'
+    await revertAll(migrator)
+    await succeeds(migrator.migrateTo(after))
+    await sql`
+      WITH center AS (INSERT INTO qpanel.datacenter (name, region) VALUES ('account', 'rack 1') RETURNING id),
+           machine AS (INSERT INTO qpanel.server (id_datacenter, name) SELECT id, 'web1' FROM center RETURNING id),
+           password AS (
+             INSERT INTO qpanel.secret (purpose, ciphertext, iv, auth_tag, wrapped_dek, key_version)
+             VALUES ('ssh_user.password', '\\x01', '\\x02', '\\x03', '\\x04', 1) RETURNING id
+           )
+      INSERT INTO qpanel.ssh_user (id_server, username, shell, id_password_secret)
+      SELECT machine.id, 'ada', '/bin/sh', password.id FROM machine, password
+    `.execute(db)
+
+    const { error } = await migrator.migrateTo(before)
+
+    expect(error).toMatchObject({ code: 'P0001', message: 'an SSH user keeps an account password: remove it first' })
+    expect((await sql`SELECT shell FROM qpanel.ssh_user`.execute(db)).rows).toEqual([{ shell: '/bin/sh' }])
+
+    await sql`UPDATE qpanel.ssh_user SET id_password_secret = NULL`.execute(db)
+    await succeeds(migrator.migrateTo(before))
+
+    await revertAll(migrator)
+    await succeeds(migrator.migrateToLatest())
+  })
+
   it('leaves the schema as the committed snapshot says (test/__snapshots__/schema.txt)', async () => {
     await expect((await describeSchema(db)).join('\n') + '\n').toMatchFileSnapshot('../__snapshots__/schema.txt')
   })
