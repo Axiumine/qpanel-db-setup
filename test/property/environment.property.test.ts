@@ -110,7 +110,7 @@ describe('an env file, whatever it holds', () => {
     fc.string({ unit: 'binary', maxLength: 30 })
   )
   const content = fc.array(line, { maxLength: 8 }).map((lines) => lines.join('\n'))
-  const exported = fc.dictionary(name, fc.oneof(fc.constant(''), secret))
+  const exported: fc.Arbitrary<Record<string, string>> = fc.dictionary(name, fc.oneof(fc.constant(''), secret))
 
   it('never replaces an exported value, never sets an empty one, and reports exactly the names it set', async () => {
     await fc.assert(
