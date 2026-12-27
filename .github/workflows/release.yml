@@ -30,6 +30,8 @@ permissions:
   contents: read
 
 jobs:
+  # gates.yml runs, in this order, the guard and the gates, then `qodana`, then `mutation` (parent ADR-101). The call passes
+  # only if every one of them did, so `build`, and `publish` after it, need both Qodana and mutation testing.
   gates:
     uses: ./.github/workflows/gates.yml
     # A called workflow gets no secret unless its caller passes it (variables do arrive): these two, for the `qodana` job, and
