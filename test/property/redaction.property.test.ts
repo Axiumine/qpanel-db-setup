@@ -1,6 +1,6 @@
 // Property-based tests of what keeps a connection URL and its password out of the output. Left out of the mutation run on
 // purpose (vitest.mutation.config.mts).
-import fc from 'fast-check'
+import * as fc from 'fast-check'
 import { describe, expect, it } from 'vitest'
 
 import { redact, secretsOf } from '../../src/cli.mts'
@@ -27,8 +27,8 @@ describe('secretsOf, for any value of the variable', () => {
   )
 
   // An empty entry would put the marker between every two characters of a message.
-  it('never throws, never lists an empty string and always lists the value itself', () => {
-    fc.assert(
+  it('never throws, never lists an empty string and always lists the value itself', async () => {
+    await fc.assert(
       fc.property(value, (url) => {
         const secrets = secretsOf(url)
 
@@ -40,8 +40,8 @@ describe('secretsOf, for any value of the variable', () => {
 })
 
 describe('redact with secretsOf, for a password the URL parser rewrites', () => {
-  it('blanks it as it was typed, escapes and spaces included', () => {
-    fc.assert(
+  it('blanks it as it was typed, escapes and spaces included', async () => {
+    await fc.assert(
       fc.property(rewritten, noise, (plain, before) => {
         const url = urlWith(plain)
 
@@ -54,8 +54,8 @@ describe('redact with secretsOf, for a password the URL parser rewrites', () => 
 })
 
 describe('redact with secretsOf, for any password', () => {
-  it('leaves neither the URL nor the password, escaped or decoded, in a message', () => {
-    fc.assert(
+  it('leaves neither the URL nor the password, escaped or decoded, in a message', async () => {
+    await fc.assert(
       fc.property(password, noise, noise, (plain, before, after) => {
         const escaped = encodeURIComponent(plain)
         const url = urlWith(escaped)
@@ -69,8 +69,8 @@ describe('redact with secretsOf, for any password', () => {
     )
   })
 
-  it('blanks a password written unescaped, as it was written', () => {
-    fc.assert(
+  it('blanks a password written unescaped, as it was written', async () => {
+    await fc.assert(
       fc.property(unescaped, noise, (plain, before) => {
         const url = urlWith(plain)
 
