@@ -175,7 +175,7 @@ second kept by a `BEFORE UPDATE` trigger. The tables follow the workspace's
 | `…20261227020000-app-database-user-auth-database` | `app_database_user.auth_database`, the database an application database user authenticates against (MongoDB's `authSource`), nullable |
 | `…20261227030000-svg-logos` | `registrar.icon_mime`, `datacenter_provider.logo_mime` and `iso_image.image_mime` take `image/svg+xml` too |
 | `…20261227040000-ssh-user-account` | `ssh_user.shell`, `ssh_user.notes` and `ssh_user.id_password_secret` (the account's password, a `secret` row that goes with its user), all nullable; going back refuses while a user keeps an account password |
-| `…20261227050000-create-system-user` | `system_user` (an account of a server's operating system: its name, unique on the server, and optionally its shell, a note and its password, a `secret` row that goes with it) |
+| `…20261227050000-create-server-system-user` | `server_system_user` (an account of a server's operating system: its name, unique on the server, and optionally its shell, a note and its password, a `secret` row that goes with it) |
 | `…20261227060000-drop-ssh-user-account` | `ssh_user` loses `shell`, `notes` and `id_password_secret`; refuses while an SSH user holds any of them |
 
 A table that owns a secret (`db_account`, `app_database_user`, `datacenter_provider`) has an `AFTER DELETE` trigger that deletes its `secret` row, so a

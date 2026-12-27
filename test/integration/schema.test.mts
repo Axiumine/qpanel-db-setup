@@ -1097,11 +1097,11 @@ describe('server, and where a service runs', () => {
   })
 })
 
-describe('system_user', () => {
+describe('server_system_user', () => {
   const aServer = async (name = 'web1'): Promise<string> => server(await datacenter(`center of ${name}`), name)
   const systemUser = (serverId: string, username = 'deploy', secretId: string | null = null): Promise<string> =>
     id(sql`
-      INSERT INTO qpanel.system_user (id_server, username, id_password_secret)
+      INSERT INTO qpanel.server_system_user (id_server, username, id_password_secret)
       VALUES (${serverId}, ${username}, ${secretId}) RETURNING id
     `)
 
@@ -1110,9 +1110,9 @@ describe('system_user', () => {
     await systemUser(first, 'Deploy')
 
     await rejected(
-      sql`INSERT INTO qpanel.system_user (id_server, username) VALUES (${first}, 'Deploy')`,
+      sql`INSERT INTO qpanel.server_system_user (id_server, username) VALUES (${first}, 'Deploy')`,
       '23505',
-      'system_user_id_server_username_unique'
+      'server_system_user_id_server_username_unique'
     )
     await systemUser(first, 'deploy')
     await systemUser(second, 'Deploy')
@@ -1122,13 +1122,13 @@ describe('system_user', () => {
   it('needs a server that exists and a name a shell takes', async () => {
     const serverId = await aServer()
 
-    await rejected(sql`INSERT INTO qpanel.system_user (username) VALUES ('a')`, '23502')
-    await rejected(sql`INSERT INTO qpanel.system_user (id_server) VALUES (${serverId})`, '23502')
-    await rejected(sql`INSERT INTO qpanel.system_user (id_server, username) VALUES (uuidv7(), 'a')`, '23503', 'id_server')
+    await rejected(sql`INSERT INTO qpanel.server_system_user (username) VALUES ('a')`, '23502')
+    await rejected(sql`INSERT INTO qpanel.server_system_user (id_server) VALUES (${serverId})`, '23502')
+    await rejected(sql`INSERT INTO qpanel.server_system_user (id_server, username) VALUES (uuidv7(), 'a')`, '23503', 'id_server')
     await rejected(
-      sql`INSERT INTO qpanel.system_user (id_server, username) VALUES (${serverId}, 'a b')`,
+      sql`INSERT INTO qpanel.server_system_user (id_server, username) VALUES (${serverId}, 'a b')`,
       '23514',
-      'system_user_username'
+      'server_system_user_username'
     )
     await systemUser(serverId, 'www-data')
   })
@@ -1137,13 +1137,13 @@ describe('system_user', () => {
     const serverId = await aServer()
     await systemUser(serverId, 'unset')
     await accepted(sql`
-      INSERT INTO qpanel.system_user (id_server, username, shell, notes, id_password_secret)
+      INSERT INTO qpanel.server_system_user (id_server, username, shell, notes, id_password_secret)
       VALUES (${serverId}, 'set', '/bin/bash', 'the deploy account', ${await secret()})
     `)
 
     const stored = (username: string) =>
       one(sql<{ shell: string | null; notes: string | null; password: boolean }>`
-        SELECT shell, notes, id_password_secret IS NOT NULL AS password FROM qpanel.system_user WHERE username = ${username}
+        SELECT shell, notes, id_password_secret IS NOT NULL AS password FROM qpanel.server_system_user WHERE username = ${username}
       `)
 
     expect(await stored('unset')).toEqual({ shell: null, notes: null, password: false })
@@ -1156,18 +1156,18 @@ describe('system_user', () => {
     await systemUser(serverId, 'direct', secretId)
 
     await rejected(
-      sql`INSERT INTO qpanel.system_user (id_server, username, id_password_secret) VALUES (${serverId}, 'shared', ${secretId})`,
+      sql`INSERT INTO qpanel.server_system_user (id_server, username, id_password_secret) VALUES (${serverId}, 'shared', ${secretId})`,
       '23505',
-      'system_user_id_password_secret_unique'
+      'server_system_user_id_password_secret_unique'
     )
     await rejected(sql`DELETE FROM qpanel.secret WHERE id = ${secretId}`, '23001', 'id_password_secret')
 
     await systemUser(serverId, 'cascaded', await secret())
-    await accepted(sql`DELETE FROM qpanel.system_user WHERE username = 'direct'`)
+    await accepted(sql`DELETE FROM qpanel.server_system_user WHERE username = 'direct'`)
     expect(await count('secret')).toBe(1)
 
     await accepted(sql`DELETE FROM qpanel.server WHERE id = ${serverId}`)
-    expect(await count('system_user')).toBe(0)
+    expect(await count('server_system_user')).toBe(0)
     expect(await count('secret')).toBe(0)
   })
 })

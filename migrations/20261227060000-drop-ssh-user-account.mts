@@ -1,7 +1,7 @@
 import { type Kysely, sql } from 'kysely'
 
 // The shell, the note and the account password of an SSH user go (parent ADR-110): an account of a server is a row of
-// `system_user`. Refuses while an SSH user holds any of the three, so that nothing typed is dropped silently: a password
+// `server_system_user`. Refuses while an SSH user holds any of the three, so that nothing typed is dropped silently: a password
 // cannot move by itself, since its ciphertext is bound to what it is stored for.
 export async function up(db: Kysely<unknown>): Promise<void> {
   await sql`

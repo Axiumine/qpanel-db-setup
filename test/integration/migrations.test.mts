@@ -719,10 +719,10 @@ describe('the migrations, one at a time, against a real PostgreSQL', () => {
     await succeeds(migrator.migrateToLatest())
   })
 
-  it('create-system-user going down removes the system users and their passwords', async () => {
+  it('create-server-system-user going down removes the system users and their passwords', async () => {
     const before = '20261227040000-ssh-user-account'
     await revertAll(migrator)
-    await succeeds(migrator.migrateTo('20261227050000-create-system-user'))
+    await succeeds(migrator.migrateTo('20261227050000-create-server-system-user'))
     await sql`
       WITH center AS (INSERT INTO qpanel.datacenter (name, region) VALUES ('system', 'rack 1') RETURNING id),
            machine AS (INSERT INTO qpanel.server (id_datacenter, name) SELECT id, 'web1' FROM center RETURNING id),
@@ -730,7 +730,7 @@ describe('the migrations, one at a time, against a real PostgreSQL', () => {
              INSERT INTO qpanel.secret (purpose, ciphertext, iv, auth_tag, wrapped_dek, key_version)
              VALUES ('system_user.password', '\\x01', '\\x02', '\\x03', '\\x04', 1) RETURNING id
            )
-      INSERT INTO qpanel.system_user (id_server, username, id_password_secret)
+      INSERT INTO qpanel.server_system_user (id_server, username, id_password_secret)
       SELECT machine.id, 'ada', password.id FROM machine, password
     `.execute(db)
 
@@ -742,7 +742,7 @@ describe('the migrations, one at a time, against a real PostgreSQL', () => {
   })
 
   it('drop-ssh-user-account refuses while an SSH user holds a shell, a note or a password, and goes once none does', async () => {
-    const before = '20261227050000-create-system-user'
+    const before = '20261227050000-create-server-system-user'
     const after = '20261227060000-drop-ssh-user-account'
     await revertAll(migrator)
     await succeeds(migrator.migrateTo(before))
