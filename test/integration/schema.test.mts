@@ -1097,6 +1097,81 @@ describe('server, and where a service runs', () => {
   })
 })
 
+describe('server_system_user', () => {
+  const aServer = async (name = 'web1'): Promise<string> => server(await datacenter(`center of ${name}`), name)
+  const systemUser = (serverId: string, username = 'deploy', secretId: string | null = null): Promise<string> =>
+    id(sql`
+      INSERT INTO qpanel.server_system_user (id_server, username, id_password_secret)
+      VALUES (${serverId}, ${username}, ${secretId}) RETURNING id
+    `)
+
+  it('has a name that is unique on its server, case included, apart from the SSH users', async () => {
+    const [first, second] = [await aServer('one'), await aServer('two')]
+    await systemUser(first, 'Deploy')
+
+    await rejected(
+      sql`INSERT INTO qpanel.server_system_user (id_server, username) VALUES (${first}, 'Deploy')`,
+      '23505',
+      'server_system_user_id_server_username_unique'
+    )
+    await systemUser(first, 'deploy')
+    await systemUser(second, 'Deploy')
+    await accepted(sql`INSERT INTO qpanel.ssh_user (id_server, username) VALUES (${first}, 'Deploy')`)
+  })
+
+  it('needs a server that exists and a name a shell takes', async () => {
+    const serverId = await aServer()
+
+    await rejected(sql`INSERT INTO qpanel.server_system_user (username) VALUES ('a')`, '23502')
+    await rejected(sql`INSERT INTO qpanel.server_system_user (id_server) VALUES (${serverId})`, '23502')
+    await rejected(sql`INSERT INTO qpanel.server_system_user (id_server, username) VALUES (uuidv7(), 'a')`, '23503', 'id_server')
+    await rejected(
+      sql`INSERT INTO qpanel.server_system_user (id_server, username) VALUES (${serverId}, 'a b')`,
+      '23514',
+      'server_system_user_username'
+    )
+    await systemUser(serverId, 'www-data')
+  })
+
+  it('keeps a shell, a note and a password, each optional', async () => {
+    const serverId = await aServer()
+    await systemUser(serverId, 'unset')
+    await accepted(sql`
+      INSERT INTO qpanel.server_system_user (id_server, username, shell, notes, id_password_secret)
+      VALUES (${serverId}, 'set', '/bin/bash', 'the deploy account', ${await secret()})
+    `)
+
+    const stored = (username: string) =>
+      one(sql<{ shell: string | null; notes: string | null; password: boolean }>`
+        SELECT shell, notes, id_password_secret IS NOT NULL AS password FROM qpanel.server_system_user WHERE username = ${username}
+      `)
+
+    expect(await stored('unset')).toEqual({ shell: null, notes: null, password: false })
+    expect(await stored('set')).toEqual({ shell: '/bin/bash', notes: 'the deploy account', password: true })
+  })
+
+  it('has a password of its own, which goes with the user, also when the server goes', async () => {
+    const serverId = await aServer()
+    const secretId = await secret()
+    await systemUser(serverId, 'direct', secretId)
+
+    await rejected(
+      sql`INSERT INTO qpanel.server_system_user (id_server, username, id_password_secret) VALUES (${serverId}, 'shared', ${secretId})`,
+      '23505',
+      'server_system_user_id_password_secret_unique'
+    )
+    await rejected(sql`DELETE FROM qpanel.secret WHERE id = ${secretId}`, '23001', 'id_password_secret')
+
+    await systemUser(serverId, 'cascaded', await secret())
+    await accepted(sql`DELETE FROM qpanel.server_system_user WHERE username = 'direct'`)
+    expect(await count('secret')).toBe(1)
+
+    await accepted(sql`DELETE FROM qpanel.server WHERE id = ${serverId}`)
+    expect(await count('server_system_user')).toBe(0)
+    expect(await count('secret')).toBe(0)
+  })
+})
+
 describe('SSH access to a server', () => {
   const aServer = async (name = 'web1'): Promise<string> => server(await datacenter(`center of ${name}`), name)
 
@@ -1349,41 +1424,6 @@ describe('SSH access to a server', () => {
       expect(await count('ssh_login')).toBe(0)
       expect(await count('secret')).toBe(1)
       expect(await count('secret', sql`id = ${kept}`)).toBe(1)
-    })
-
-    it('keeps a shell, a note and an account password, each optional', async () => {
-      const serverId = await aServer()
-      await sshUser(serverId, 'unset')
-      await accepted(sql`
-        INSERT INTO qpanel.ssh_user (id_server, username, shell, notes, id_password_secret)
-        VALUES (${serverId}, 'set', '/bin/bash', 'the deploy account', ${await secret()})
-      `)
-
-      const stored = (username: string) =>
-        one(sql<{ shell: string | null; notes: string | null; password: boolean }>`
-          SELECT shell, notes, id_password_secret IS NOT NULL AS password FROM qpanel.ssh_user WHERE username = ${username}
-        `)
-
-      expect(await stored('unset')).toEqual({ shell: null, notes: null, password: false })
-      expect(await stored('set')).toEqual({ shell: '/bin/bash', notes: 'the deploy account', password: true })
-    })
-
-    it('has an account password of its own, which goes with the user, also when the server goes', async () => {
-      const serverId = await aServer()
-      const secretId = await secret()
-      const withPassword = (username: string, secret_: string) =>
-        sql`INSERT INTO qpanel.ssh_user (id_server, username, id_password_secret) VALUES (${serverId}, ${username}, ${secret_})`
-      await accepted(withPassword('direct', secretId))
-
-      await rejected(withPassword('shared', secretId), '23505', 'ssh_user_id_password_secret_unique')
-      await rejected(sql`DELETE FROM qpanel.secret WHERE id = ${secretId}`, '23001', 'id_password_secret')
-
-      await accepted(withPassword('cascaded', await secret()))
-      await accepted(sql`DELETE FROM qpanel.ssh_user WHERE username = 'direct'`)
-      expect(await count('secret')).toBe(1)
-
-      await accepted(sql`DELETE FROM qpanel.server WHERE id = ${serverId}`)
-      expect(await count('secret')).toBe(0)
     })
   })
 

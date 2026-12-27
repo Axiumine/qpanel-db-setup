@@ -10,6 +10,18 @@ A new migration is a change to every service that installs the package: it reach
 
 ## [Unreleased]
 
+## [0.31.0] - 2026-12-27
+
+### Added
+
+- Migration `20261227050000-create-server-system-user`: the table `server_system_user`, the accounts of a server's operating system, each
+  with an optional shell, note and password.
+
+### Removed
+
+- Migration `20261227060000-drop-ssh-user-account`: `ssh_user.shell`, `ssh_user.notes` and `ssh_user.id_password_secret`.
+  It refuses while an SSH user holds any of them.
+
 ## [0.30.0] - 2026-12-27
 
 ### Added
