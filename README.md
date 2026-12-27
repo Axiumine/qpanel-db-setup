@@ -174,6 +174,7 @@ second kept by a `BEFORE UPDATE` trigger. The tables follow the workspace's
 | `…20261227010000-server-reverse-dns` | `server_reverse_dns` holds the reverse DNS name of a server's public address, one per address at most, gone with the server or when the address leaves its public lists |
 | `…20261227020000-app-database-user-auth-database` | `app_database_user.auth_database`, the database an application database user authenticates against (MongoDB's `authSource`), nullable |
 | `…20261227030000-svg-logos` | `registrar.icon_mime`, `datacenter_provider.logo_mime` and `iso_image.image_mime` take `image/svg+xml` too |
+| `…20261227040000-ssh-user-account` | `ssh_user.shell`, `ssh_user.notes` and `ssh_user.id_password_secret` (the account's password, a `secret` row that goes with its user), all nullable; going back refuses while a user keeps an account password |
 
 A table that owns a secret (`db_account`, `app_database_user`, `datacenter_provider`) has an `AFTER DELETE` trigger that deletes its `secret` row, so a
 deleted account leaves no ciphertext behind. Foreign keys that point at a parent that owns its children cascade; every other one

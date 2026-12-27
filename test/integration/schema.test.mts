@@ -1350,6 +1350,41 @@ describe('SSH access to a server', () => {
       expect(await count('secret')).toBe(1)
       expect(await count('secret', sql`id = ${kept}`)).toBe(1)
     })
+
+    it('keeps a shell, a note and an account password, each optional', async () => {
+      const serverId = await aServer()
+      await sshUser(serverId, 'unset')
+      await accepted(sql`
+        INSERT INTO qpanel.ssh_user (id_server, username, shell, notes, id_password_secret)
+        VALUES (${serverId}, 'set', '/bin/bash', 'the deploy account', ${await secret()})
+      `)
+
+      const stored = (username: string) =>
+        one(sql<{ shell: string | null; notes: string | null; password: boolean }>`
+          SELECT shell, notes, id_password_secret IS NOT NULL AS password FROM qpanel.ssh_user WHERE username = ${username}
+        `)
+
+      expect(await stored('unset')).toEqual({ shell: null, notes: null, password: false })
+      expect(await stored('set')).toEqual({ shell: '/bin/bash', notes: 'the deploy account', password: true })
+    })
+
+    it('has an account password of its own, which goes with the user, also when the server goes', async () => {
+      const serverId = await aServer()
+      const secretId = await secret()
+      const withPassword = (username: string, secret_: string) =>
+        sql`INSERT INTO qpanel.ssh_user (id_server, username, id_password_secret) VALUES (${serverId}, ${username}, ${secret_})`
+      await accepted(withPassword('direct', secretId))
+
+      await rejected(withPassword('shared', secretId), '23505', 'ssh_user_id_password_secret_unique')
+      await rejected(sql`DELETE FROM qpanel.secret WHERE id = ${secretId}`, '23001', 'id_password_secret')
+
+      await accepted(withPassword('cascaded', await secret()))
+      await accepted(sql`DELETE FROM qpanel.ssh_user WHERE username = 'direct'`)
+      expect(await count('secret')).toBe(1)
+
+      await accepted(sql`DELETE FROM qpanel.server WHERE id = ${serverId}`)
+      expect(await count('secret')).toBe(0)
+    })
   })
 
   describe('ssh_login', () => {
