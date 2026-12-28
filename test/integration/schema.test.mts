@@ -503,7 +503,11 @@ describe('domain', () => {
     }
     // 22P02: invalid input value for an enum.
     for (const bad of ['yearly', 'Annual', 'one-off', 'weekly', '']) await rejected(update(bad), '22P02')
-    await rejected(sql`UPDATE qpanel.domain SET invoice_frequency = NULL WHERE id = ${domainId}`, '23502')
+    await rejected(
+      sql`UPDATE qpanel.domain SET invoice_frequency = NULL WHERE id = ${domainId}`,
+      '23514',
+      'domain_public_is_complete'
+    )
     expect(await one(sql<{ type: string }>`SELECT pg_typeof(invoice_frequency)::text AS type FROM qpanel.domain`)).toEqual({
       type: 'invoice_frequency'
     })
@@ -519,20 +523,64 @@ describe('domain', () => {
       expect(await count('domain', sql`payment_terms_days = ${days}`)).toBe(1)
     }
     for (const days of [-1, 366, 1000]) await rejected(update(days), '23514', 'domain_payment_terms_days_range')
-    await rejected(sql`UPDATE qpanel.domain SET payment_terms_days = NULL WHERE id = ${domainId}`, '23502')
+    await rejected(
+      sql`UPDATE qpanel.domain SET payment_terms_days = NULL WHERE id = ${domainId}`,
+      '23514',
+      'domain_public_is_complete'
+    )
   })
 
-  it('requires an expiry date and a price', async () => {
-    const [registrarId, clientId] = [await registrar(), await client()]
+  it('requires a public domain to have a registrar, a client, an expiry date and a price', async () => {
+    const domainId = await domain(await registrar(), await client())
 
-    await rejected(
-      sql`INSERT INTO qpanel.domain (name, id_registrar, id_client, price_cents) VALUES ('a.example', ${registrarId}, ${clientId}, 0)`,
-      '23502'
+    for (const column of ['id_registrar', 'id_client', 'expires_on', 'price_cents']) {
+      await rejected(
+        sql`UPDATE qpanel.domain SET ${sql.ref(column)} = NULL WHERE id = ${domainId}`,
+        '23514',
+        'domain_public_is_complete'
+      )
+    }
+  })
+
+  it('is public unless it says lan, and takes no other kind', async () => {
+    const domainId = await domain(await registrar(), await client())
+
+    expect(await one(sql<{ kind: string }>`SELECT kind FROM qpanel.domain WHERE id = ${domainId}`)).toEqual({ kind: 'public' })
+    // 22P02: invalid input value for an enum.
+    for (const bad of ['LAN', 'private', '']) {
+      await rejected(sql`UPDATE qpanel.domain SET kind = ${bad} WHERE id = ${domainId}`, '22P02')
+    }
+  })
+
+  it('takes a LAN website with no registrar, expiry, price or invoicing, of a client or of none', async () => {
+    const clientId = await client()
+
+    await accepted(
+      sql`INSERT INTO qpanel.domain (name, kind, invoice_frequency, payment_terms_days, notes) VALUES ('app.example.lan', 'lan', NULL, NULL, 'internal')`
     )
-    await rejected(
-      sql`INSERT INTO qpanel.domain (name, id_registrar, id_client, expires_on) VALUES ('a.example', ${registrarId}, ${clientId}, '2027-01-31')`,
-      '23502'
+    await accepted(
+      sql`INSERT INTO qpanel.domain (name, kind, id_client, invoice_frequency, payment_terms_days) VALUES ('crm.example.lan', 'lan', ${clientId}, NULL, NULL)`
     )
+    // The client is held like a public domain's.
+    await rejected(sql`DELETE FROM qpanel.client WHERE id = ${clientId}`, '23001', 'id_client')
+  })
+
+  it('refuses a registrar, an expiry date, a price, invoicing or auto renewal on a LAN website', async () => {
+    const registrarId = await registrar()
+    const lan = await id(
+      sql`INSERT INTO qpanel.domain (name, kind, invoice_frequency, payment_terms_days) VALUES ('app.example.lan', 'lan', NULL, NULL) RETURNING id`
+    )
+
+    for (const change of [
+      sql`id_registrar = ${registrarId}`,
+      sql`expires_on = '2027-01-31'`,
+      sql`price_cents = 0`,
+      sql`invoice_frequency = 'annual'`,
+      sql`payment_terms_days = 30`,
+      sql`auto_renew = true`
+    ]) {
+      await rejected(sql`UPDATE qpanel.domain SET ${change} WHERE id = ${lan}`, '23514', 'domain_lan_is_not_billed')
+    }
   })
 
   it('refuses a registrar or a client that does not exist', async () => {

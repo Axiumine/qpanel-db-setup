@@ -10,6 +10,14 @@ A new migration is a change to every service that installs the package: it reach
 
 ## [Unreleased]
 
+## [0.32.0] - 2026-12-28
+
+### Added
+
+- Migration `20261228000000-lan-domains`: `domain.kind` (`public` or `lan`, existing rows `public`). A LAN website has no registrar,
+  expiry date, price, invoicing or auto renewal, and its client is optional; a public domain keeps every rule it had. Going back
+  refuses while a LAN website exists.
+
 ## [0.31.0] - 2026-12-27
 
 ### Added

@@ -177,6 +177,7 @@ second kept by a `BEFORE UPDATE` trigger. The tables follow the workspace's
 | `…20261227040000-ssh-user-account` | `ssh_user.shell`, `ssh_user.notes` and `ssh_user.id_password_secret` (the account's password, a `secret` row that goes with its user), all nullable; going back refuses while a user keeps an account password |
 | `…20261227050000-create-server-system-user` | `server_system_user` (an account of a server's operating system: its name, unique on the server, and optionally its shell, a note and its password, a `secret` row that goes with it) |
 | `…20261227060000-drop-ssh-user-account` | `ssh_user` loses `shell`, `notes` and `id_password_secret`; refuses while an SSH user holds any of them |
+| `…20261228000000-lan-domains` | the enum `domain_kind`; `domain.kind` (`public` or `lan`): a LAN website has no registrar, expiry date, price, invoicing or auto renewal and an optional client, a public domain requires them all |
 
 A table that owns a secret (`db_account`, `app_database_user`, `datacenter_provider`) has an `AFTER DELETE` trigger that deletes its `secret` row, so a
 deleted account leaves no ciphertext behind. Foreign keys that point at a parent that owns its children cascade; every other one
