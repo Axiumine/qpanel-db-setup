@@ -23,7 +23,7 @@ Not a service and not a library: nothing listens on a port and no code imports t
 
 ## Run the migrations
 
-Needs Node 26.15.0, Yarn 4 (`corepack enable`), the environment's database and roles from `sql/bootstrap.sql`, and
+Needs Node 26.15.1, Yarn 4 (`corepack enable`), the environment's database and roles from `sql/bootstrap.sql`, and
 **PostgreSQL 19** (the tables use the built-in `uuidv7()`, new in 18).
 
 ```bash
