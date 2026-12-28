@@ -11,7 +11,7 @@ later for the migrations (they use the built-in `uuidv7()`).
 
 `bootstrap.sql` and every SQL and `psql` command below were run, for all four environments, on a local
 PostgreSQL 16 with `psql` 19. Since then CI proves `bootstrap.sql` twice, and the migrations, on PostgreSQL
-18.7, the version of the servers (`.github/workflows/gates.yml`). The `scp` / `ssh` lines were not run: they
+19.0, the version of the servers (`.github/workflows/gates.yml`). The `scp` / `ssh` lines were not run: they
 depend on your server. The backup role came after that local run: CI is what proves it, and its lines here were
 not run on a server.
 
@@ -77,7 +77,7 @@ looked after like the data itself.
 | TLS | none, `sslmode=disable` (owner decision); SCRAM keeps passwords off the wire |
 | Password hashing | `scram-sha-256` |
 | High availability | with Patroni, `<postgres-host>` follows the leader and `pg_hba` lives in Patroni's configuration, not in a file you edit; a plain server has neither, and `pg_hba.conf` is a file (step 3 covers both) |
-| Version | PostgreSQL 18 |
+| Version | PostgreSQL 19 |
 
 ## 1. Generate the passwords
 
@@ -264,7 +264,7 @@ host  all             /^qpanel_                                                 
 ```
 
 Keep only the environments that exist, and the narrower addresses of the previous section where an environment is elsewhere. A role name that
-starts with `/` is a regular expression (PostgreSQL 16 or later; the servers run 18). Apply the lines as in the previous section
+starts with `/` is a regular expression (PostgreSQL 16 or later; the servers run 19). Apply the lines as in the previous section
 (`patronictl edit-config` on Patroni, `pg_reload_conf()` on a plain server), then check that the rules have no `error` (the first query of
 the previous check) and that a role is refused outside its database:
 
