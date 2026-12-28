@@ -49,6 +49,7 @@ jobs:
       actions: read
       pull-requests: read
       id-token: write
+      vulnerability-alerts: read
 
   build:
     name: build
