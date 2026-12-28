@@ -12,7 +12,7 @@ A new migration is a change to every service that installs the package: it reach
 
 ### Changed
 
-- `engines.node` is `^26.15.0` (was `^26.13.1`): 26.15.0 is a security release of Node, with HTTP/2 and TLS fixes.
+- `engines.node` is `^26.15.1` (was `^26.13.1`): 26.15.0 is a security release of Node, with HTTP/2 and TLS fixes, and 26.15.1 follows it.
 - CI proves `sql/bootstrap.sql` and the migrations on PostgreSQL 19.0, the servers' version (was 18.7). No change to the
   package.
 

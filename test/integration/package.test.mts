@@ -154,7 +154,7 @@ describe('the packed tarball of @axiumine/qpanel-db-setup', () => {
       license: 'AGPL-3.0-or-later',
       type: 'module',
       publishConfig: { access: 'public', registry: 'https://registry.npmjs.org/' },
-      engines: { node: '^26.15.0' }
+      engines: { node: '^26.15.1' }
     })
     expect(manifest).not.toHaveProperty('private')
     expect(existsSync(join(installed, 'LICENSE'))).toBe(true)
