@@ -779,6 +779,41 @@ describe('the migrations, one at a time, against a real PostgreSQL', () => {
     await succeeds(migrator.migrateToLatest())
   })
 
+  it('lan-domains keeps the domains as public ones, and refuses to go back while a LAN website exists', async () => {
+    const before = '20261227060000-drop-ssh-user-account'
+    const after = '20261228000000-lan-domains'
+    await revertAll(migrator)
+    await succeeds(migrator.migrateTo(before))
+    await sql`
+      WITH seller AS (INSERT INTO qpanel.registrar (name) VALUES ('lan') RETURNING id),
+           holder AS (INSERT INTO qpanel.client (legal_name) VALUES ('lan') RETURNING id)
+      INSERT INTO qpanel.domain (name, id_registrar, id_client, expires_on, price_cents)
+      SELECT 'example.com', seller.id, holder.id, '2027-01-31', 0 FROM seller, holder
+    `.execute(db)
+
+    await succeeds(migrator.migrateTo(after))
+
+    expect((await sql`SELECT name, kind FROM qpanel.domain`.execute(db)).rows).toEqual([{ name: 'example.com', kind: 'public' }])
+
+    await sql`
+      INSERT INTO qpanel.domain (name, kind, invoice_frequency, payment_terms_days) VALUES ('app.example.lan', 'lan', NULL, NULL)
+    `.execute(db)
+
+    const { error } = await migrator.migrateTo(before)
+
+    expect(error).toMatchObject({ code: 'P0001', message: 'a LAN website exists: delete it first' })
+    expect((await sql`SELECT name FROM qpanel.domain ORDER BY name`.execute(db)).rows).toEqual([
+      { name: 'app.example.lan' },
+      { name: 'example.com' }
+    ])
+
+    await sql`DELETE FROM qpanel.domain WHERE kind = 'lan'`.execute(db)
+    await succeeds(migrator.migrateTo(before))
+
+    await revertAll(migrator)
+    await succeeds(migrator.migrateToLatest())
+  })
+
   it('leaves the schema as the committed snapshot says (test/__snapshots__/schema.txt)', async () => {
     await expect((await describeSchema(db)).join('\n') + '\n').toMatchFileSnapshot('../__snapshots__/schema.txt')
   })

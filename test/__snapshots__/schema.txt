@@ -173,15 +173,16 @@ column db_instance_node_address.position: integer, not null
 column db_instance_node_address.updated_at: timestamp with time zone, not null, default now()
 column domain.auto_renew: boolean, not null, default false
 column domain.created_at: timestamp with time zone, not null, default now()
-column domain.expires_on: date, not null
+column domain.expires_on: date, null
 column domain.id: uuid, not null, default uuidv7()
-column domain.id_client: uuid, not null
-column domain.id_registrar: uuid, not null
-column domain.invoice_frequency: invoice_frequency, not null, default 'annual'::invoice_frequency
+column domain.id_client: uuid, null
+column domain.id_registrar: uuid, null
+column domain.invoice_frequency: invoice_frequency, null, default 'annual'::invoice_frequency
+column domain.kind: domain_kind, not null, default 'public'::domain_kind
 column domain.name: citext, not null
 column domain.notes: text, null
-column domain.payment_terms_days: integer, not null, default 30
-column domain.price_cents: integer, not null
+column domain.payment_terms_days: integer, null, default 30
+column domain.price_cents: integer, null
 column domain.updated_at: timestamp with time zone, not null, default now()
 column domain_reminder.created_at: timestamp with time zone, not null, default now()
 column domain_reminder.days_before: integer, not null
@@ -452,11 +453,13 @@ constraint db_instance_node_address.db_instance_node_address_pkey: PRIMARY KEY (
 constraint db_instance_node_address.db_instance_node_address_port_range: CHECK (((port >= 1) AND (port <= 65535)))
 constraint db_instance_node_address.db_instance_node_address_position_not_negative: CHECK (("position" >= 0))
 constraint db_instance_node_address.id_db_instance_node: FOREIGN KEY (id_db_instance_node) REFERENCES db_instance_node(id) ON DELETE CASCADE
+constraint domain.domain_lan_is_not_billed: CHECK (((kind <> 'lan'::domain_kind) OR ((num_nonnulls(id_registrar, expires_on, price_cents, invoice_frequency, payment_terms_days) = 0) AND (NOT auto_renew))))
 constraint domain.domain_name_lower_case: CHECK (((name)::text = lower((name)::text)))
 constraint domain.domain_name_unique: UNIQUE (name)
 constraint domain.domain_payment_terms_days_range: CHECK (((payment_terms_days >= 0) AND (payment_terms_days <= 365)))
 constraint domain.domain_pkey: PRIMARY KEY (id)
 constraint domain.domain_price_cents_not_negative: CHECK ((price_cents >= 0))
+constraint domain.domain_public_is_complete: CHECK (((kind <> 'public'::domain_kind) OR (num_nulls(id_registrar, id_client, expires_on, price_cents, invoice_frequency, payment_terms_days) = 0)))
 constraint domain.id_client: FOREIGN KEY (id_client) REFERENCES client(id) ON DELETE RESTRICT
 constraint domain.id_registrar: FOREIGN KEY (id_registrar) REFERENCES registrar(id) ON DELETE RESTRICT
 constraint domain_reminder.domain_reminder_days_before_positive: CHECK ((days_before > 0))
@@ -612,6 +615,7 @@ enum currency: eur, usd, gbp, chf
 enum db_engine: mongodb, redis, postgres, mysql
 enum db_topology: standalone, replica_set, sharded, cluster, sentinel
 enum disk_technology: hdd, sata, nvme
+enum domain_kind: public, lan
 enum environment: development, testing, staging, production
 enum invoice_frequency: monthly, quarterly, semiannual, annual, one_off
 enum raid_kind: hardware, software
