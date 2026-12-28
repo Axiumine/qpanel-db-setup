@@ -23,8 +23,8 @@ Not a service and not a library: nothing listens on a port and no code imports t
 
 ## Run the migrations
 
-Needs Node 26.13.1, Yarn 4 (`corepack enable`), the environment's database and roles from `sql/bootstrap.sql`, and
-**PostgreSQL 18** (the tables use the built-in `uuidv7()`).
+Needs Node 26.15.0, Yarn 4 (`corepack enable`), the environment's database and roles from `sql/bootstrap.sql`, and
+**PostgreSQL 19** (the tables use the built-in `uuidv7()`, new in 18).
 
 ```bash
 yarn install
@@ -59,7 +59,7 @@ settings, and `INFISICAL_SECRET_PATHS=/`, for the migrating run only.
 
 ## Use from a service's CI
 
-A service's integration tests need the `qpanel` schema in a throwaway PostgreSQL 18.7 container. The runners hold no GitHub
+A service's integration tests need the `qpanel` schema in a throwaway PostgreSQL 19.0 container. The runners hold no GitHub
 credential for another repo, and the package is public, so the service installs it without any npm token
 instead of cloning this repo, and builds the same schema the repo's own CI and production build: `sql/bootstrap.sql`, then every
 migration. No hand copy of a table.
@@ -67,7 +67,7 @@ migration. No hand copy of a table.
 1. **A dev dependency** of the service: `"@axiumine/qpanel-db-setup": "^0.14.0"`. It pulls in
    `@axiumine/qpanel-common`, which a service has anyway. A new migration reaches a service's CI only after a release of
    this package and a range bump, like `qpanel-common`.
-2. **The job** starts a throwaway PostgreSQL 18.7 with `docker run`, not as a `services:` entry (parent ADR-099; a `gates.yml`
+2. **The job** starts a throwaway PostgreSQL 19.0 with `docker run`, not as a `services:` entry (parent ADR-099; a `gates.yml`
    of this workspace has the step, which sets `PG_CONTAINER` and `PG_HOST_PORT`), and has throwaway passwords (the migrator's,
    the app's), then, after `yarn install --immutable`:
 
@@ -399,7 +399,7 @@ the keys it saw (the ACL has no `SCAN`). `yarn test:mutation` (Stryker, break at
 The git hooks (`.githooks/`, armed by `yarn install`) run no test (owner, 2026-12-22): `pre-commit` runs the secret guard and
 lint of the staged files, `pre-push` lint and typecheck. `.github/workflows/gates.yml` runs those again, semgrep and trivy, on a pull request, on `main`
 and on a tag. On a pull request alone (parent ADR-096) it runs the tests with 100% coverage and proves `sql/bootstrap.sql` and
-`redis/bootstrap-acl.sh` against PostgreSQL 18.7 and a Redis cluster. A `v*` tag adds the mutation score of 100 and Qodana
+`redis/bootstrap-acl.sh` against PostgreSQL 19.0 and a Redis cluster. A `v*` tag adds the mutation score of 100 and Qodana
 (parent ADR-057); there is no local Qodana gate.
 A Dependabot pull request runs its jobs on the CI runners outside the LAN (label `dependabot-ci`).
 

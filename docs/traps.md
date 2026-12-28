@@ -36,8 +36,8 @@ The traps of this repo, grouped by task. `CLAUDE.md` keeps the few that apply to
 ⚠️ **Never connect as a superuser, and never run `sql/bootstrap.sql` yourself.** Only the contents of `qpanel_test` may be changed
 from here, through its migrator and app roles. The runner refuses any role that does not end in `_migrator`.
 
-- **PostgreSQL 18 is required.** `uuidv7()` is built in from 18. Local PostgreSQL 16 (the guide's old test bed) cannot run the
-  migrations, and CI's container is pinned to 18.7 by digest (`.github/workflows/gates.yml`).
+- **PostgreSQL 18 or later is required.** `uuidv7()` is built in from 18. Local PostgreSQL 16 (the guide's old test bed) cannot run the
+  migrations, and CI's container is pinned to 19.0, the servers' version, by digest (`.github/workflows/gates.yml`).
 - **Who owns `pg_hba` depends on the setup.** On a Patroni cluster it is Patroni's, not a file: a hand edit is erased at the next rewrite,
   and a narrower rule goes through `patronictl edit-config`, key `postgresql.pg_hba`. On plain PostgreSQL it is the file `pg_hba.conf`
   (`SHOW hba_file;`), edited as `postgres` and reloaded with `pg_reload_conf()`. Either way a `host all all <the LAN subnet> md5` line admits
