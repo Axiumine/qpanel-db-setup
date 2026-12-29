@@ -12,7 +12,7 @@
 # holds the `id-token` and checks out nothing, installs nothing and runs none of the package's scripts.
 #
 # ⚠️ Two jobs run on a GitHub-hosted runner, `build` and `publish`, because npm trusted publishing accepts no self-hosted
-# runner and because the tarball must not come from one. Every other job runs on the owner's self-hosted runners.
+# runner and because the tarball must not come from one. Every other job runs on `runner4`.
 #
 # ⚠️ Values reach a shell through `env`, never through `${{ }}` inside a script: a tag name is text anybody with write
 # access chooses.
