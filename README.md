@@ -113,12 +113,12 @@ against `qpanel_test`, as a service does.
 **Releases go by tag only** (parent ADR-027, as `qpanel-common`): bump `version`, update `CHANGELOG.md`, merge into `main`, push
 `main`, then push the tag `v<version>`. `.github/workflows/release.yml` publishes it:
 
-1. **gates**: `gates.yml`, called as a workflow, on the self-hosted runners. It runs no test (parent ADR-096): it fails unless
+1. **gates**: `gates.yml`, called as a workflow, on `runner4`. It runs no test (parent ADR-096): it fails unless
    the tagged tree is the head of a pull request merged into `main` whose `gates` check passed, and Qodana reads the coverage
    report that pull request run kept (90 days). Mutation testing runs here;
-2. **pack**, self-hosted: refuses a tag that is not `v<version of package.json>` or a commit that is not on `main`, builds the
+2. **build**, on `ubuntu-24.04` (GitHub-hosted, parent ADR-052): refuses a tag that is not `v<version of package.json>` or a commit that is not on `main`, builds the
    tarball, records its SHA-256 and uploads it as an artifact kept for one day;
-3. **publish**, on `ubuntu-24.04`, the only GitHub-hosted job: checks the SHA-256 and runs `npm publish` on the tarball with npm
+3. **publish**, on `ubuntu-24.04` too: checks the SHA-256 and runs `npm publish` on the tarball with npm
    trusted publishing (OIDC). It checks out nothing, installs nothing and holds no token.
 
 The package's trusted publisher on npmjs.org names this repository and the file `release.yml` (set once by the owner). Never
@@ -401,7 +401,7 @@ lint of the staged files, `pre-push` lint and typecheck. `.github/workflows/gate
 and on a tag. On a pull request alone (parent ADR-096) it runs the tests with 100% coverage and proves `sql/bootstrap.sql` and
 `redis/bootstrap-acl.sh` against PostgreSQL 19.0 and a Redis cluster. A `v*` tag adds the mutation score of 100 and Qodana
 (parent ADR-057); there is no local Qodana gate.
-A Dependabot pull request runs its jobs on the CI runners outside the LAN (label `dependabot-ci`).
+CI runs on `runner4`, the owner's dedicated CI server, a Dependabot pull request included.
 
 A change that only adds or edits Markdown runs no gate and no CodeQL analysis in CI, and lint alone in `pre-push` (workspace
 ADR-085, `.githooks/docs-only.sh`). A `*.md` under `src/`, `test/`, `migrations/`, `sql/` or `redis/`, a new root `README*` or
