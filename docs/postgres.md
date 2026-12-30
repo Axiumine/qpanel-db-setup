@@ -180,7 +180,8 @@ for its password only, and grants it the tables that are already there.
 
 **Without a terminal** (a throwaway database in CI) pass the passwords as variables: `-v migrator_password=…`,
 `-v app_password=…` and, if the job dumps the database, `-v backup_password=…`. A run that passes either of the
-first two is never asked for the third; without it the backup role has no password and cannot log in with one.
+first two is never asked for the third; without it the backup role has no password and cannot log in with one. A variable is used
+only for a role that has no password yet: for one that has, the script keeps it and says so. To change a password, use `\password`.
 
 ## 3. Allow the roles in pg_hba
 

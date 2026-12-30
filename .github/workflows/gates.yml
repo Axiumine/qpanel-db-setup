@@ -254,14 +254,24 @@ jobs:
           docker exec -i "$PG_CONTAINER"
           psql -U postgres -v ON_ERROR_STOP=1 -c "ALTER ROLE qpanel_test_app CONNECTION LIMIT 7"
 
-      - name: Bootstrap PostgreSQL, second run (idempotent)
+      # The run passes the three passwords again, and the stored verifiers must come out as they went in: PostgreSQL salts each
+      # one, so setting even the same password again would change it. A rerun once replaced a password in use.
+      - name: Bootstrap PostgreSQL, second run (idempotent, no password replaced)
         if: github.event_name == 'pull_request' && steps.docs.outputs.docs_only != 'true'
-        run: >-
-          docker exec -i "$PG_CONTAINER"
-          psql -U postgres -v ON_ERROR_STOP=1 -v env=test
-          -v migrator_password="$CI_MIGRATOR_PASSWORD" -v app_password="$CI_APP_PASSWORD"
-          -v backup_password="$CI_BACKUP_PASSWORD"
-          -f - < sql/bootstrap.sql
+        run: |
+          set -euo pipefail
+          verifiers() {
+            docker exec -i "$PG_CONTAINER" psql -U postgres -XqAt -v ON_ERROR_STOP=1 \
+              -c "SELECT md5(string_agg(rolname || rolpassword, ',' ORDER BY rolname)) FROM pg_authid WHERE rolname LIKE 'qpanel\_test\_%'"
+          }
+          before="$(verifiers)"
+          [ -n "$before" ] || { echo 'FAIL  no stored password to compare' >&2; exit 1; }
+          docker exec -i "$PG_CONTAINER" psql -U postgres -v ON_ERROR_STOP=1 -v env=test \
+            -v migrator_password="$CI_MIGRATOR_PASSWORD" -v app_password="$CI_APP_PASSWORD" \
+            -v backup_password="$CI_BACKUP_PASSWORD" \
+            -f - < sql/bootstrap.sql
+          [ "$(verifiers)" = "$before" ] || { echo 'FAIL  the second run replaced a password' >&2; exit 1; }
+          echo 'ok    the second run kept the three passwords'
 
       - name: Assert the roles, the database owner and the privileges
         if: github.event_name == 'pull_request' && steps.docs.outputs.docs_only != 'true'
