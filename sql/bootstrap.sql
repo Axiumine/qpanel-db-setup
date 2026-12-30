@@ -33,6 +33,8 @@
 -- -v app_password=… and -v backup_password=… instead; those are sent as plaintext SQL, so keep that to
 -- throwaway databases. backup_password is optional there: a run that passes either of the other two is
 -- never asked for it, and without it a new backup role gets no password, so it cannot log in with one.
+-- A variable is used only for a role that has no password yet: a rerun that passes one for a role that has
+-- a password keeps the old password and says so. To change a password, use \password in psql.
 --
 -- No TLS: the connection to the server is plain TCP (owner decision); SCRAM keeps passwords off
 -- the wire, and stored secrets travel only as application-encrypted ciphertext.
@@ -111,15 +113,25 @@ SELECT NOT EXISTS (SELECT FROM pg_authid WHERE rolname = :'migrator' AND rolpass
        NOT EXISTS (SELECT FROM pg_authid WHERE rolname = :'backup' AND rolpassword IS NOT NULL) AS ask_backup
 \gset
 
+-- A password that is there is never replaced, not even by a variable: whoever uses the role would be locked
+-- out, and nobody would know the new one.
 \if :{?migrator_password}
-  ALTER ROLE :"migrator" PASSWORD :'migrator_password';
+  \if :ask_migrator
+    ALTER ROLE :"migrator" PASSWORD :'migrator_password';
+  \else
+    \echo :migrator 'already has a password: it is kept, and migrator_password is ignored.'
+  \endif
 \elif :ask_migrator
   \echo 'Choose the password for' :migrator '(typed twice, hidden):'
   \password :migrator
 \endif
 
 \if :{?app_password}
-  ALTER ROLE :"app" PASSWORD :'app_password';
+  \if :ask_app
+    ALTER ROLE :"app" PASSWORD :'app_password';
+  \else
+    \echo :app 'already has a password: it is kept, and app_password is ignored.'
+  \endif
 \elif :ask_app
   \echo 'Choose the password for' :app '(typed twice, hidden):'
   \password :app
@@ -128,7 +140,11 @@ SELECT NOT EXISTS (SELECT FROM pg_authid WHERE rolname = :'migrator' AND rolpass
 -- A run that passes a password as a variable has nobody at a terminal (a service's CI written before this
 -- role existed passes the two above and no third): it is not asked for one, and the role is left without.
 \if :{?backup_password}
-  ALTER ROLE :"backup" PASSWORD :'backup_password';
+  \if :ask_backup
+    ALTER ROLE :"backup" PASSWORD :'backup_password';
+  \else
+    \echo :backup 'already has a password: it is kept, and backup_password is ignored.'
+  \endif
 \elif :{?migrator_password}
 \elif :{?app_password}
 \elif :ask_backup

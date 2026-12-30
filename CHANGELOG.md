@@ -16,6 +16,11 @@ A new migration is a change to every service that installs the package: it reach
 - CI proves `sql/bootstrap.sql` and the migrations on PostgreSQL 19.0, the servers' version (was 18.7). No change to the
   package.
 
+### Fixed
+
+- `sql/bootstrap.sql` keeps the password of a role that already has one when a run passes `migrator_password`, `app_password` or
+  `backup_password`, and says so. It replaced the password, although it promised that a rerun never does.
+
 ## [0.32.0] - 2026-12-28
 
 ### Added
