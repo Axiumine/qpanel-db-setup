@@ -10,6 +10,8 @@ A new migration is a change to every service that installs the package: it reach
 
 ## [Unreleased]
 
+## [0.32.1] - 2026-12-30
+
 ### Changed
 
 - `engines.node` is `^26.15.1` (was `^26.13.1`): 26.15.0 is a security release of Node, with HTTP/2 and TLS fixes, and 26.15.1 follows it.
