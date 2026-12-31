@@ -10,6 +10,13 @@ A new migration is a change to every service that installs the package: it reach
 
 ## [Unreleased]
 
+## [0.34.0] - 2026-12-31
+
+### Added
+
+- Migration `20261231120000-db-engine-neo4j-qdrant`: the enum `db_engine` gains `neo4j` and `qdrant`. Going back refuses while a
+  database instance runs one of them.
+
 ## [0.33.0] - 2026-12-31
 
 ### Added
