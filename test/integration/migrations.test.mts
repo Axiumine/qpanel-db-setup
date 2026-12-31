@@ -814,6 +814,39 @@ describe('the migrations, one at a time, against a real PostgreSQL', () => {
     await succeeds(migrator.migrateToLatest())
   })
 
+  it('db-engine-neo4j-qdrant keeps the instances, and refuses to go back while one runs Neo4j or Qdrant', async () => {
+    const before = '20261231000000-server-cpu-network-cards-and-models'
+    const after = '20261231120000-db-engine-neo4j-qdrant'
+    const instance = (engine: string): Promise<unknown> =>
+      sql`
+        INSERT INTO qpanel.db_instance (engine, name, topology, environments)
+        VALUES (${engine}::qpanel.db_engine, ${engine}, 'standalone', ARRAY['testing'])
+      `.execute(db)
+    const engines = async (): Promise<unknown[]> =>
+      (await sql`SELECT engine::text AS engine FROM qpanel.db_instance ORDER BY name`.execute(db)).rows
+    await revertAll(migrator)
+    await succeeds(migrator.migrateTo(before))
+    await instance('mysql')
+    await expect(instance('neo4j')).rejects.toMatchObject({ code: '22P02' })
+    await succeeds(migrator.migrateTo(after))
+
+    for (const engine of ['neo4j', 'qdrant']) {
+      await instance(engine)
+
+      const { error } = await migrator.migrateTo(before)
+
+      expect(error).toMatchObject({ code: '22P02' })
+      expect(await engines()).toEqual([{ engine: 'mysql' }, { engine }])
+      await sql`DELETE FROM qpanel.db_instance WHERE name = ${engine}`.execute(db)
+    }
+
+    await succeeds(migrator.migrateTo(before))
+    expect(await engines()).toEqual([{ engine: 'mysql' }])
+
+    await revertAll(migrator)
+    await succeeds(migrator.migrateToLatest())
+  })
+
   it('leaves the schema as the committed snapshot says (test/__snapshots__/schema.txt)', async () => {
     await expect((await describeSchema(db)).join('\n') + '\n').toMatchFileSnapshot('../__snapshots__/schema.txt')
   })

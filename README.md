@@ -179,6 +179,7 @@ second kept by a `BEFORE UPDATE` trigger. The tables follow the workspace's
 | `…20261227060000-drop-ssh-user-account` | `ssh_user` loses `shell`, `notes` and `id_password_secret`; refuses while an SSH user holds any of them |
 | `…20261228000000-lan-domains` | the enum `domain_kind`; `domain.kind` (`public` or `lan`): a LAN website has no registrar, expiry date, price, invoicing or auto renewal and an optional client, a public domain requires them all |
 | `…20261231000000-server-cpu-network-cards-and-models` | `server.model`; its CPU (`cpu_kind` virtual or physical, `cpu_model`, and for a physical one `cpu_cores` and `cpu_threads`, `cpu_count` being its sockets); `server_disk.model`, `nvme_gen` and `sata_speed_mbps`; `server_network_card` (a server's network cards in order: ports, speed, model, gone with the server) |
+| `…20261231120000-db-engine-neo4j-qdrant` | `db_engine` gains `neo4j` and `qdrant`; going back refuses while an instance runs one of them |
 
 A table that owns a secret (`db_account`, `app_database_user`, `datacenter_provider`) has an `AFTER DELETE` trigger that deletes its `secret` row, so a
 deleted account leaves no ciphertext behind. Foreign keys that point at a parent that owns its children cascade; every other one

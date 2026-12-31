@@ -1993,7 +1993,7 @@ describe('datacenter, db_instance and db_instance_node', () => {
   })
 
   it.each([
-    ['engine', 'mongodb, redis, postgres, mysql'],
+    ['engine', 'mongodb, redis, postgres, mysql, neo4j, qdrant'],
     ['topology', 'standalone, replica_set, sharded, cluster, sentinel']
   ])('takes the %s from its list: %s', async (column, values) => {
     const list = values.split(', ')

@@ -648,7 +648,7 @@ constraint subdomain_app_database.id_subdomain: FOREIGN KEY (id_subdomain) REFER
 constraint subdomain_app_database.subdomain_app_database_pkey: PRIMARY KEY (id_subdomain, id_app_database_user)
 enum cpu_kind: virtual, physical
 enum currency: eur, usd, gbp, chf
-enum db_engine: mongodb, redis, postgres, mysql
+enum db_engine: mongodb, redis, postgres, mysql, neo4j, qdrant
 enum db_topology: standalone, replica_set, sharded, cluster, sentinel
 enum disk_technology: hdd, sata, nvme
 enum domain_kind: public, lan
