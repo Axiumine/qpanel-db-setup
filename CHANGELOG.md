@@ -10,6 +10,11 @@ A new migration is a change to every service that installs the package: it reach
 
 ## [Unreleased]
 
+### Security
+
+- Development tooling only: `tar` (under `node-gyp`) is held on 8.2.1 or later (CVE-2026-161970) and `minimatch`
+  is locked at 11.0.31 (CVE-2026-162207). No change to the package.
+
 ## [0.32.1] - 2026-12-30
 
 ### Changed
