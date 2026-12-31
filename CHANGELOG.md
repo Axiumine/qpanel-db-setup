@@ -10,6 +10,15 @@ A new migration is a change to every service that installs the package: it reach
 
 ## [Unreleased]
 
+## [0.33.0] - 2026-12-31
+
+### Added
+
+- Migration `20261231000000-server-cpu-network-cards-and-models`: `server.model`; `server.cpu_kind` (`virtual` or `physical`),
+  `cpu_model`, `cpu_cores` and `cpu_threads` (a physical CPU has its sockets in `cpu_count`, its cores and its threads);
+  `server_disk.model`, `nvme_gen` (NVMe disks) and `sata_speed_mbps` (SATA disks); the table `server_network_card` (ports, speed in
+  Mbit/s, model). Every item is optional.
+
 ### Security
 
 - Development tooling only: `tar` (under `node-gyp`) is held on 8.2.1 or later (CVE-2026-161970) and `minimatch`
