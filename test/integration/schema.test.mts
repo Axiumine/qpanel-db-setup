@@ -3055,6 +3055,76 @@ describe('gpu and server_gpu', () => {
   })
 })
 
+describe('the CPU, the disk models and the network cards of a server', () => {
+  let serverId: string
+
+  beforeEach(async () => {
+    serverId = await server(await datacenter())
+  })
+
+  const set = (values: RawBuilder<unknown>): RawBuilder<unknown> => sql`UPDATE qpanel.server SET ${values}`
+  const disk = (technology: string, extra: RawBuilder<unknown>): RawBuilder<unknown> => sql`
+    INSERT INTO qpanel.server_disk (id_server, position, size_gb, technology, model, nvme_gen, sata_speed_mbps)
+    VALUES (${serverId}, 0, 500, ${technology}, ${extra})
+  `
+  const card = (position: number, ports: number, speed: number, model: string | null = null): RawBuilder<unknown> => sql`
+    INSERT INTO qpanel.server_network_card (id_server, position, ports, speed_mbps, model)
+    VALUES (${serverId}, ${position}, ${ports}, ${speed}, ${model})
+  `
+
+  it('takes a model of a server and of its CPU, 1 to 100 characters', async () => {
+    await accepted(set(sql`model = 'PowerEdge R640', cpu_model = 'EPYC 7302'`), app)
+
+    await rejected(set(sql`model = ''`), '23514', 'server_model_length')
+    await rejected(set(sql`cpu_model = ${'x'.repeat(101)}`), '23514', 'server_cpu_model_length')
+  })
+
+  it('takes a virtual CPU with or without a count, and no core or thread', async () => {
+    await accepted(set(sql`cpu_kind = 'virtual'`), app)
+    await accepted(set(sql`cpu_kind = 'virtual', cpu_count = 4`), app)
+
+    await rejected(set(sql`cpu_kind = 'virtual', cpu_cores = 4`), '23514', 'server_cpu_cores_physical_only')
+    await rejected(set(sql`cpu_kind = NULL, cpu_threads = 8`), '23514', 'server_cpu_cores_physical_only')
+  })
+
+  it('takes a physical CPU only with its sockets, cores and threads, each at least 1', async () => {
+    await accepted(set(sql`cpu_kind = 'physical', cpu_count = 2, cpu_cores = 16, cpu_threads = 32`), app)
+
+    await rejected(set(sql`cpu_count = NULL`), '23514', 'server_cpu_physical_complete')
+    await rejected(set(sql`cpu_cores = NULL`), '23514', 'server_cpu_physical_complete')
+    await rejected(set(sql`cpu_threads = NULL`), '23514', 'server_cpu_physical_complete')
+    await rejected(set(sql`cpu_cores = 0`), '23514', 'server_cpu_cores_positive')
+    await rejected(set(sql`cpu_threads = 0`), '23514', 'server_cpu_threads_positive')
+  })
+
+  it('takes a generation on an NVMe disk alone and a link speed on a SATA one alone', async () => {
+    await accepted(disk('nvme', sql`'PM9A3', 4, NULL`), app)
+    await accepted(sql`DELETE FROM qpanel.server_disk`)
+    await accepted(disk('sata', sql`NULL, NULL, 6000`), app)
+    await accepted(sql`DELETE FROM qpanel.server_disk`)
+
+    await rejected(disk('hdd', sql`NULL, 4, NULL`), '23514', 'server_disk_nvme_gen_nvme_only')
+    await rejected(disk('nvme', sql`NULL, NULL, 6000`), '23514', 'server_disk_sata_speed_sata_only')
+    await rejected(disk('nvme', sql`NULL, 0, NULL`), '23514', 'server_disk_nvme_gen_positive')
+    await rejected(disk('sata', sql`NULL, NULL, 0`), '23514', 'server_disk_sata_speed_mbps_positive')
+    await rejected(disk('hdd', sql`'', NULL, NULL`), '23514', 'server_disk_model_length')
+  })
+
+  it('takes the network cards of a server, each with ports of one speed, and drops them with it', async () => {
+    await accepted(card(0, 2, 25_000, 'ConnectX-5'), app)
+    await accepted(card(1, 4, 1000), app)
+
+    await rejected(card(0, 1, 1000), '23505', 'server_network_card_id_server_position_unique')
+    await rejected(card(-1, 1, 1000), '23514', 'server_network_card_position_not_negative')
+    await rejected(card(2, 0, 1000), '23514', 'server_network_card_ports_positive')
+    await rejected(card(2, 1, 0), '23514', 'server_network_card_speed_mbps_positive')
+    await rejected(card(2, 1, 1000, ''), '23514', 'server_network_card_model_length')
+
+    await accepted(sql`DELETE FROM qpanel.server`)
+    expect(await count('server_network_card')).toBe(0)
+  })
+})
+
 describe('server_raid_group', () => {
   let serverId: string
 
